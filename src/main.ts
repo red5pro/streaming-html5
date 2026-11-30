@@ -151,6 +151,13 @@ const examples: ExampleSection[] = [
         href: './src/examples/whip-mute-api/index.html',
       },
       {
+        title: 'WHIP Optimization',
+        description:
+          'WHIPClient publish with optimizationParams for degradationPreference and contentHint. Works with a standalone server or Stream Manager.',
+        tag: 'Publish, Optimization',
+        href: './src/examples/whip-optimization/index.html',
+      },
+      {
         title: 'WHIP Remote Call - Sender',
         description:
           'WHIPClient publish with DataChannel settings and RPC messaging to subscribers via sendRpcToSubscribers. Pair with WHEP Remote Call.',
