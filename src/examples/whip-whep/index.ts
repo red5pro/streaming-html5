@@ -43,6 +43,12 @@ import {
   type Settings,
   isAutostartRequested,
 } from '@/settings'
+import {
+  formatReconnectConfig,
+  readReconnectConfig,
+  setPublishResiliencyFormEnabled,
+  type PublishResiliencyFormElements,
+} from '@/lib/publish-resiliency'
 import { wireExampleLog } from '@/lib/example-log'
 import { setLivePillVisible } from '@/lib/live-pill'
 
@@ -67,6 +73,15 @@ const publisherStatsEl = document.getElementById('publisher-stats') as R5Publish
 const publishSettingsEl = document.getElementById('publish-settings') as R5PublishSettingsElement
 const subscriberStatsEl = document.getElementById('subscriber-stats') as R5SubscriberStatsElement
 const publishModeEl = document.getElementById('publish-mode') as R5PublishModeElement
+const resiliencyForm: PublishResiliencyFormElements = {
+  enabledInput: document.getElementById('reconnect-enabled-input') as HTMLInputElement,
+  timeoutDelaySelect: document.getElementById(
+    'reconnect-timeout-delay-select'
+  ) as HTMLSelectElement,
+  maximumReconnectAttemptsInput: document.getElementById(
+    'reconnect-max-attempts-input'
+  ) as HTMLInputElement,
+}
 const { log } = wireExampleLog()
 
 function setPublisherStatus(
@@ -101,9 +116,34 @@ function ensureCoreSettings(s: Settings): boolean {
   return true
 }
 
+function setPublishConfigEnabled(enabled: boolean): void {
+  publishSettingsEl.enabled = enabled
+  publishModeEl.enabled = enabled
+  setPublishResiliencyFormEnabled(resiliencyForm, enabled)
+}
+
 const publisherFailureEvents = ['Publish.Fail', 'Connect.Failure', 'Publish.InvalidName']
+const reconnectEvents = ['Reconnect.Start', 'Reconnect.Failure', 'Reconnect.Success']
 function onPublisherEvent(event: any): void {
   const { type } = event
+  if (reconnectEvents.includes(type)) {
+    const level = type === 'Reconnect.Failure' ? 'error' : 'success'
+    log(`[WHIP] ${type}`, level)
+    if (type === 'Reconnect.Success') {
+      setPublisherStatus('Publishing (Reconnected)', 'connected')
+      const peerConnection = publisher?.getPeerConnection()
+      if (peerConnection) {
+        publisherStatsEl.setPeerConnection(peerConnection)
+        publisherStatsEl.start()
+      }
+    } else if (type === 'Reconnect.Start') {
+      setPublisherStatus('Reconnecting...', 'connecting')
+    } else if (type === 'Reconnect.Failure') {
+      setPublisherStatus('Reconnect Failed', 'error')
+      setLivePillVisible(false)
+    }
+    return
+  }
   if (type === 'Publish.Start') {
     setPublisherStatus('Publishing', 'connected')
   } else if (type === 'Publish.Available') {
@@ -154,8 +194,7 @@ function onSubscriberEvent(event: Red5ProEvent): void {
 async function startPublish(): Promise<void> {
   if (!ensureCoreSettings(settings)) return
   publishBtn.disabled = true
-  publishSettingsEl.enabled = false
-  publishModeEl.enabled = false
+  setPublishConfigEnabled(false)
   setPublisherStatus('Connecting...', 'connecting')
 
   try {
@@ -167,6 +206,7 @@ async function startPublish(): Promise<void> {
     const streamMode = publishModeEl.streamMode as StreamMode
     const mediaStream = await publishSettingsEl.refreshStream(requestAutostart)
     const { videoEnabled, audioEnabled } = publishSettingsEl.getMediaConfig()
+    const reconnect = readReconnectConfig(resiliencyForm)
     if (!mediaStream) {
       throw new Error('Unable to acquire media stream. Check Publish Settings.')
     }
@@ -176,9 +216,12 @@ async function startPublish(): Promise<void> {
     const { bandwidth, keyFramerate } = publishSettingsEl.getPublisherOptions()
     publisher = new sdk.WHIPClient()
     publisher.on('*', (event) => {
-      log(`[WHIP] ${event.type}`)
+      if (!reconnectEvents.includes(event.type)) {
+        log(`[WHIP] ${event.type}`)
+      }
       onPublisherEvent(event)
     })
+    log(`Publish resiliency: ${formatReconnectConfig(reconnect)}`)
     await publisher.initWithStream(
       {
         endpoint,
@@ -191,6 +234,7 @@ async function startPublish(): Promise<void> {
         bandwidth,
         keyFramerate,
         streamMode,
+        reconnect,
       },
       mediaStream
     )
@@ -209,8 +253,7 @@ async function startPublish(): Promise<void> {
     setPublisherStatus('Publish Error', 'error')
     setLivePillVisible(false)
     publishBtn.disabled = false
-    publishSettingsEl.enabled = true
-    publishModeEl.enabled = true
+    setPublishConfigEnabled(true)
     publisher = null
     log(`Publish failed: ${String(error)}`, 'error')
   }
@@ -229,8 +272,7 @@ async function stopPublish(): Promise<void> {
     publisherStatsEl.setPeerConnection(null)
     publisher = null
     publishBtn.disabled = false
-    publishSettingsEl.enabled = true
-    publishModeEl.enabled = true
+    setPublishConfigEnabled(true)
     setPublisherStatus('Publisher Idle', 'idle')
     setLivePillVisible(false)
     // @ts-expect-error - global variable for debugging

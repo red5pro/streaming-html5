@@ -59,6 +59,44 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
               Live
             </span>
           </div>
+          <section class="publish-resiliency-section">
+            <h3 class="publish-resiliency-section__title">Publish Resiliency</h3>
+            <form id="publish-resiliency-form" class="publish-resiliency-form">
+              <label class="publish-resiliency-form__checkbox-field">
+                <input
+                  id="reconnect-enabled-input"
+                  class="publish-resiliency-form__checkbox"
+                  type="checkbox"
+                />
+                <span class="publish-resiliency-form__checkbox-label">Enable Reconnect</span>
+              </label>
+
+              <div class="publish-resiliency-form__grid">
+                <label class="publish-resiliency-form__field">
+                  <span class="publish-resiliency-form__label">Timeout Delay (ms)</span>
+                  <select id="reconnect-timeout-delay-select" class="publish-resiliency-form__select">
+                    <option value="1000">1000</option>
+                    <option value="2000">2000</option>
+                    <option value="3000" selected>3000</option>
+                    <option value="4000">4000</option>
+                    <option value="5000">5000</option>
+                  </select>
+                </label>
+
+                <label class="publish-resiliency-form__field">
+                  <span class="publish-resiliency-form__label">Maximum Reconnect Attempts</span>
+                  <input
+                    id="reconnect-max-attempts-input"
+                    class="publish-resiliency-form__input"
+                    type="number"
+                    min="1"
+                    step="1"
+                    value="10"
+                  />
+                </label>
+              </div>
+            </form>
+          </section>
           <r5-publish-mode id="publish-mode"></r5-publish-mode>
           <r5-publish-settings
             id="publish-settings"
