@@ -73,6 +73,10 @@ const publisherStatsEl = document.getElementById('publisher-stats') as R5Publish
 const publishSettingsEl = document.getElementById('publish-settings') as R5PublishSettingsElement
 const subscriberStatsEl = document.getElementById('subscriber-stats') as R5SubscriberStatsElement
 const publishModeEl = document.getElementById('publish-mode') as R5PublishModeElement
+const subscribeAppLabelEl = document.getElementById('subscribe-app-label') as HTMLSpanElement
+const subscribeStreamNameInput = document.getElementById(
+  'subscribe-stream-name-input'
+) as HTMLInputElement
 const resiliencyForm: PublishResiliencyFormElements = {
   enabledInput: document.getElementById('reconnect-enabled-input') as HTMLInputElement,
   timeoutDelaySelect: document.getElementById(
@@ -114,6 +118,15 @@ function ensureCoreSettings(s: Settings): boolean {
     return false
   }
   return true
+}
+
+function syncSubscribeStreamField(): void {
+  subscribeAppLabelEl.textContent = `${settings.app}/`
+  subscribeStreamNameInput.value = settings.streamName
+}
+
+function getSubscribeStreamName(): string {
+  return subscribeStreamNameInput.value.trim()
 }
 
 function setPublishConfigEnabled(enabled: boolean): void {
@@ -281,13 +294,21 @@ async function stopPublish(): Promise<void> {
 }
 
 async function startSubscribe(): Promise<void> {
-  if (!ensureCoreSettings(settings)) return
+  if (!settings.host) {
+    log('Missing host. Open Settings and configure host first.', 'error')
+    return
+  }
+  const streamName = getSubscribeStreamName()
+  if (!streamName) {
+    log('Missing subscriber stream name. Enter a stream name to subscribe to.', 'error')
+    return
+  }
   subscribeBtn.disabled = true
+  subscribeStreamNameInput.disabled = true
   setSubscriberStatus('Connecting...', 'connecting')
 
   try {
-    const { streamName } = settings
-    const endpoint = resolveEndpointFromSettings(settings, 'whep')
+    const endpoint = resolveEndpointFromSettings({ ...settings, streamName }, 'whep')
     const connectionParams = resolveConnectionParamsFromSettings(settings)
     const stats = resolveStatisticsConfigurationFromSettings(settings)
     const rtcConfiguration = resolveRtcConfigurationFromSettings(settings)
@@ -316,12 +337,13 @@ async function startSubscribe(): Promise<void> {
     }
     setSubscriberStatus('Subscribed', 'connected')
     unsubscribeBtn.disabled = false
-    log(`Subscribed to ${settings.streamName} from ${settings.host}`, 'success')
+    log(`Subscribed to ${streamName} from ${settings.host}`, 'success')
     // @ts-expect-error - global variable for debugging
     window.r5subscriber = subscriber
   } catch (error) {
     setSubscriberStatus('Subscribe Error', 'error')
     subscribeBtn.disabled = false
+    subscribeStreamNameInput.disabled = false
     subscriber = null
     log(`Subscribe failed: ${String(error)}`, 'error')
   }
@@ -340,6 +362,7 @@ async function stopSubscribe(): Promise<void> {
     subscriberStatsEl.setPeerConnection(null)
     subscriber = null
     subscribeBtn.disabled = false
+    subscribeStreamNameInput.disabled = false
     setSubscriberStatus('Subscriber Idle', 'idle')
     // @ts-expect-error - global variable for debugging
     delete window.r5subscriber
@@ -366,9 +389,12 @@ unsubscribeBtn.addEventListener('click', () => {
 
 document.addEventListener('webrtc-settings-applied', (e) => {
   settings = (e as CustomEvent).detail as Settings
+  syncSubscribeStreamField()
   const endpoint = resolveEndpointFromSettings(settings, 'whip')
   log(`Settings updated: ${endpoint} (${settings.streamName})`)
 })
+
+syncSubscribeStreamField()
 
 window.addEventListener('pagehide', () => {
   void shutdown()

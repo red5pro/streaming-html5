@@ -115,6 +115,21 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
           </div>
           <r5-subscriber-stats id="subscriber-stats"></r5-subscriber-stats>
           <video id="subscriber-video" autoplay playsinline muted controls></video>
+          <section class="subscribe-stream-section">
+            <label class="subscribe-stream-field" for="subscribe-stream-name-input">
+              <span class="subscribe-stream-field__label">Stream Name</span>
+              <span class="subscribe-stream-field__row">
+                <span class="subscribe-stream-field__app" id="subscribe-app-label">live/</span>
+                <input
+                  id="subscribe-stream-name-input"
+                  class="subscribe-stream-field__input"
+                  type="text"
+                  autocomplete="off"
+                  spellcheck="false"
+                />
+              </span>
+            </label>
+          </section>
           <div class="controls">
             <button class="btn btn--primary" id="subscribe-btn">Start Subscribe</button>
             <button class="btn btn--danger" id="unsubscribe-btn" disabled>Stop Subscribe</button>
