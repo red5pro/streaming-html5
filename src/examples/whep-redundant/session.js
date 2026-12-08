@@ -26,6 +26,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 /* Standby is a server control operation; local element muting only selects audible playback. */
 ;(() => {
+  const audioPlayoutWindowMs = 3000
+
   class RedundantWhepSession {
     constructor({
       sdk,
@@ -79,31 +81,39 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         emittedAudioSamples: peer.emittedAudioSamples ?? 0,
       })
     }
-    async routes() {
+    async routes(endpoints = this.config.endpoints) {
       const path = this.config.streamGuid.split('/').map(encodeURIComponent).join('/')
       const api = encodeURIComponent(this.config.apiVersion || 'v1')
       const url = new URL(
         `/as/${api}/streams/stream/${encodeURIComponent(this.config.nodeGroup)}/subscribe/${path}`,
         this.config.sm
       )
-      url.searchParams.set('endpoints', this.config.endpoints)
+      url.searchParams.set('endpoints', endpoints)
       url.searchParams.set('strict', this.config.strict)
       if (this.config.subGroup) url.searchParams.set('subgroup', this.config.subGroup)
       if (this.config.region) url.searchParams.set('region', this.config.region)
       const deadline = this.now() + (this.config.routingWaitSeconds ?? 60) * 1000
-      let response
+      let response, waitingStatus
       do {
         if (!this.running) throw new Error('Session stopped while waiting for routing')
         response = await this.fetcher(url, { signal: AbortSignal.timeout(10000) })
         if (response.ok) break
         if (![404, 503].includes(response.status) || this.now() >= deadline)
           throw new Error(`Subscribe routing HTTP ${response.status}`)
-        this.emit('routing-wait', { status: response.status })
+        if (response.status !== waitingStatus) {
+          waitingStatus = response.status
+          this.emit('routing-wait', { status: waitingStatus })
+        }
         await this.pause(1000)
       } while (true)
       const routes = await response.json()
-      if (!Array.isArray(routes) || routes.length < 2)
-        throw new Error('At least two subscribe endpoints are required')
+      if (!Array.isArray(routes) || routes.length < (endpoints === 1 ? 1 : 2)) {
+        throw new Error(
+          endpoints === 1
+            ? 'No subscribe endpoint available'
+            : 'At least two subscribe endpoints are required'
+        )
+      }
       const addresses = routes.map((route) => route.serverAddress)
       if (addresses.some((address) => !address) || new Set(addresses).size !== addresses.length)
         throw new Error('Subscribe endpoints must be distinct')
@@ -131,6 +141,24 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       } catch (error) {
         await this.stop()
         throw error
+      }
+    }
+    observeSubscriberEvent(peer, event) {
+      const type = event.type
+      if (type === 'MessageTransport.Change') peer.transportChanged = true
+      if (type === 'Subscribe.Metadata') this.observeStreamPath(peer, event.data?.streamPath)
+      if (
+        type === 'Subscribe.Fail' ||
+        type === 'Connect.Failure' ||
+        type === 'Subscribe.Play.Unpublish' ||
+        type === 'Subscribe.Connection.Closed' ||
+        type === 'Subscribe.Stop' ||
+        type === 'WebRTC.DataChannel.Close'
+      ) {
+        peer.error = type
+        this.emit('sdk-event', { id: peer.id, event: type })
+      } else if (type === 'Subscribe.Start' || type === 'Subscribe.Autoplay.Muted') {
+        this.emit('sdk-event', { id: peer.id, event: type })
       }
     }
     async connect(route) {
@@ -172,20 +200,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       this.peers.push(peer)
       const subscriber = new this.sdk.WHEPClient()
       peer.subscriber = subscriber
-      peer.listener = (event) => {
-        if (event.type === 'MessageTransport.Change') peer.transportChanged = true
-        if (event.type === 'Subscribe.Metadata') {
-          this.observeStreamPath(peer, event.data?.streamPath)
-        }
-        if (
-          event.type === 'Subscribe.Fail' ||
-          event.type === 'Connect.Failure' ||
-          event.type === 'WebRTC.DataChannel.Close'
-        ) {
-          peer.error = event.type
-        }
-        this.emit('sdk-event', { id, event: event.type })
-      }
+      peer.listener = (event) => this.observeSubscriberEvent(peer, event)
       subscriber.on('*', peer.listener)
       const parts = this.config.streamGuid.split('/')
       const streamName = parts.pop()
@@ -298,7 +313,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     async promote(id, reason = 'manual') {
       if (this.promoting) return
       const target = this.peers.find((peer) => peer.id === id)
-      if (!target?.ready || target.subscriber.getDataChannel()?.readyState !== 'open')
+      if (!this.canPromote(target))
         throw new Error('Target control channel is not ready')
       this.promoting = true
       try {
@@ -306,6 +321,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         const previousPath = this.peers.find((peer) => peer.id === this.activeId)?.streamPath
         for (const peer of this.peers) {
           peer.video.muted = true
+          peer.audioPlayout = undefined
           if (peer.id !== id && peer.ready && !peer.retired) {
             peer.subscriber.enableStandby()
             peer.requested = 'standby'
@@ -340,10 +356,69 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         this.promoting = false
       }
     }
+    canPromote(peer) {
+      return (
+        peer?.ready &&
+        !peer.retired &&
+        !peer.error &&
+        peer.pc?.connectionState === 'connected' &&
+        peer.subscriber.getDataChannel()?.readyState === 'open'
+      )
+    }
+    observeAudioPlayout(peer, packets, discarded, seconds) {
+      if (
+        peer.id !== this.activeId ||
+        !this.audioEnabled ||
+        peer.video.muted ||
+        peer.video.paused ||
+        peer.video.volume === 0 ||
+        !Number.isFinite(seconds)
+      ) {
+        peer.audioPlayout = undefined
+        return
+      }
+      const sample = { at: this.now(), packets, discarded, seconds }
+      const previous = peer.audioPlayout
+      if (!previous || seconds < previous.seconds || packets < previous.packets) {
+        peer.audioPlayout = sample
+        return
+      }
+      const elapsedMs = sample.at - previous.at
+      if (elapsedMs < audioPlayoutWindowMs) return
+      sample.stalledSince = previous.stalledSince
+      peer.audioPlayout = sample
+      const received = packets - previous.packets
+      const playoutMs = Math.round((seconds - previous.seconds) * 1000)
+      if (!received) return
+      const details = {
+        id: peer.id,
+        address: peer.address,
+        path: peer.streamPath,
+        packetsReceived: received,
+        packetsDiscarded: Math.max(0, discarded - previous.discarded),
+        playoutMs,
+        windowMs: Math.round(elapsedMs),
+      }
+      if (playoutMs < elapsedMs * 0.5 && sample.stalledSince === undefined) {
+        sample.stalledSince = previous.at
+        this.emit('audio-playout-stall', details)
+      } else if (playoutMs >= elapsedMs * 0.8 && sample.stalledSince !== undefined) {
+        const durationMs = Math.round(sample.at - sample.stalledSince)
+        sample.stalledSince = undefined
+        this.emit('audio-playout-recovered', { ...details, durationMs })
+      }
+    }
     async poll() {
       if (!this.running || this.polling) return
       this.polling = true
       try {
+        if (!this.promoting) {
+          for (const peer of [...this.peers]) {
+            if (peer.pc && (peer.error || ['failed', 'closed'].includes(peer.pc.connectionState))) {
+              void this.retire(peer)
+            }
+          }
+        }
         for (const peer of [...this.peers]) {
           if (peer.retired || !peer.pc) continue
           const oldBytes = peer.bytes
@@ -354,6 +429,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
             frames = 0,
             samples = 0,
             emittedAudioSamples = 0,
+            audioPackets = 0,
+            discardedAudioPackets = 0,
+            inboundAudioSeconds,
+            playoutSeconds,
             energy = 0
           const report = await peer.pc.getStats()
           if (!this.running || peer.retired) continue
@@ -363,11 +442,17 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
               if (stat.kind === 'video') frames += stat.framesDecoded ?? 0
               if (stat.kind === 'audio') {
                 audioBytes += stat.bytesReceived ?? 0
+                audioPackets += stat.packetsReceived ?? 0
+                discardedAudioPackets += stat.packetsDiscarded ?? 0
+                if (Number.isFinite(stat.totalSamplesDuration))
+                  inboundAudioSeconds = Math.max(inboundAudioSeconds ?? 0, stat.totalSamplesDuration)
                 samples += stat.totalSamplesReceived ?? 0
                 emittedAudioSamples += stat.jitterBufferEmittedCount ?? 0
                 energy += stat.totalAudioEnergy ?? 0
               }
             }
+            if (stat.type === 'media-playout' && stat.kind === 'audio')
+              playoutSeconds = stat.totalSamplesDuration
             if (stat.type === 'data-channel') {
               peer.messagesReceived = stat.messagesReceived ?? 0
               peer.messagesSent = stat.messagesSent ?? 0
@@ -392,6 +477,12 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           }
           peer.controlReady = peer.subscriber.getDataChannel()?.readyState === 'open'
           peer.connectionState = peer.pc.connectionState
+          this.observeAudioPlayout(
+            peer,
+            audioPackets,
+            discardedAudioPackets,
+            playoutSeconds ?? inboundAudioSeconds
+          )
           if (!peer.analyser) this.observeAudio(peer)
           if (
             peer.analyser &&
@@ -432,25 +523,26 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           }
         }
         const active = this.peers.find((peer) => peer.id === this.activeId)
+        const silenceMs = active ? this.now() - active.lastVideoAt : 0
         if (
-          active &&
-          (['failed', 'closed', 'disconnected'].includes(active.connectionState) ||
+          !this.promoting &&
+          (!active ||
+            active.retired ||
+            active.connectionState === 'disconnected' ||
             active.error ||
-            this.now() - active.lastVideoAt > this.config.silenceSeconds * 1000)
+            silenceMs > this.config.silenceSeconds * 1000)
         ) {
           const backup = this.peers.find(
-            (peer) =>
-              peer.id !== active.id &&
-              !peer.retired &&
-              peer.controlReady &&
-              peer.connectionState === 'connected'
+            (peer) => peer.id !== active?.id && this.canPromote(peer)
           )
           if (backup) {
             await this.promote(
               backup.id,
-              `active ${active.connectionState}, media silence ${Math.round(this.now() - active.lastVideoAt)}ms`
+              active
+                ? `active ${active.connectionState}, media silence ${Math.round(silenceMs)}ms`
+                : 'playback recovery'
             )
-            await this.retire(active)
+            if (active) await this.retire(active)
           }
         }
         if (
@@ -518,6 +610,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       if (peer.retired) return
       peer.retired = true
       peer.ready = false
+      if (this.activeId === peer.id) this.activeId = null
       peer.video.muted = true
       clearTimeout(peer.connectTimeout)
       peer.subscriber?.off('*', peer.listener)
@@ -548,7 +641,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         const existing = new Set(
           this.peers.filter((peer) => !peer.retired).map((peer) => peer.address)
         )
-        const routes = await this.routes()
+        const routes = await this.routes(existing.size === 0 ? 1 : this.config.endpoints)
         for (const route of routes) {
           if (
             !this.running ||

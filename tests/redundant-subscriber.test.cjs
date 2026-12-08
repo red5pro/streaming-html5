@@ -81,6 +81,25 @@ test('stream paths stay with their peers across upstream changes and promotion',
   const active = s.snapshot().peers.find(p => p.id === s.activeId);
   assert.deepEqual(active.streamPath, alternate);
 });
+test('SDK log retains subscription milestones and failures without recurring playback events', () => {
+  const { peer: active } = peer('a', 'active');
+  const s = session([active]);
+  s.observeSubscriberEvent(active, { type: 'Subscribe.Start' });
+  s.observeSubscriberEvent(active, { type: 'Subscribe.Time.Update' });
+  s.observeSubscriberEvent(active, { type: 'MessageTransport.Change' });
+  s.observeSubscriberEvent(active, { type: 'Subscribe.Metadata', data: {} });
+  s.observeSubscriberEvent(active, {
+    type: 'Subscribe.Metadata',
+    data: { streamPath: { hops: ['origin', 'relay', active.address], complete: true, revision: 1 } },
+  });
+  s.observeSubscriberEvent(active, { type: 'Subscribe.Metadata' });
+  s.observeSubscriberEvent(active, { type: 'Subscribe.Connection.Closed' });
+  assert.equal(active.transportChanged, true);
+  assert.equal(active.error, 'Subscribe.Connection.Closed');
+  assert.deepEqual(s.snapshot().events.map(event => event.event ?? event.type), [
+    'Subscribe.Start', 'stream-path-changed', 'Subscribe.Connection.Closed',
+  ]);
+});
 test('silent audio analysis resumes without unmuting playback through promotions',async()=>{
   const a = peer('a','active'), b = peer('b'); const s = session([a.peer,b.peer]);
   s.config.silentAudio = true;
@@ -132,6 +151,7 @@ test('routing wait fails within its deadline',async()=>{
   const s=new RedundantWhepSession({sdk:{},mount:{},now:()=>clock,pause:async ms=>{clock+=ms;},fetcher:async()=>({ok:false,status:404})});
   s.config={...session().config,routingWaitSeconds:2}; s.running=true;
   await assert.rejects(s.routes(),/routing HTTP 404/); assert.equal(clock,2000);
+  assert.equal(s.snapshot().events.filter(event => event.type === 'routing-wait').length, 1);
 });
 test('quiet standby is observed without treating it as a failed active viewer',async()=>{
   const a = peer('a','active'), b = peer('b'); const s = session([a.peer,b.peer]);
@@ -147,6 +167,39 @@ test('active silence promotes the ready existing standby and closes the lost pee
   await s.poll();
   assert.equal(s.activeId,'b'); assert.equal(b.peer.pc,existing); assert.deepEqual(b.calls,['active']);
   assert.ok(a.calls.includes('close')); assert.ok(a.calls.includes('unsubscribe')); assert.equal(a.peer.retired,true);
+});
+test('when both subscriptions end, playback recovers through a single strict route', async () => {
+  const a = peer('a', 'active'), b = peer('b');
+  const s = session([a.peer, b.peer]);
+  a.peer.error = 'Subscribe.Play.Unpublish';
+  b.peer.error = 'Subscribe.Connection.Closed';
+  await assert.rejects(s.promote('b'), /not ready/);
+
+  const recovered = peer('a');
+  s.observeAudio = () => {};
+  const requests = [];
+  s.fetcher = async url => {
+    assert.equal(url.searchParams.get('strict'), 'true');
+    assert.equal(url.searchParams.get('endpoints'), '1');
+    requests.push(url);
+    return { ok: true, json: async () => [{ serverAddress: recovered.peer.address }] };
+  };
+  s.connect = async () => {
+    s.peers.push(recovered.peer);
+    return recovered.peer;
+  };
+  const replenish = s.replenish.bind(s);
+  let recovery;
+  s.replenish = () => { recovery = replenish(); };
+  await s.poll();
+  assert.equal(s.activeId, null);
+  assert.equal(a.peer.retired, true);
+  assert.equal(b.peer.retired, true);
+  await recovery;
+  await s.poll();
+  assert.equal(s.activeId, recovered.peer.id);
+  assert.deepEqual(recovered.calls, ['active']);
+  assert.equal(requests.length, 1);
 });
 test('stop closes every connection and removes every media element',async()=>{
   const a=peer('a','active'), b=peer('b'); const s=session([a.peer,b.peer]);
@@ -184,4 +237,49 @@ test('received packets and concealed samples cannot advance a stale tone observa
   await s.poll(); assert.equal(a.peer.firstToneObservations,1);
   bytes=300;
   await s.poll(); assert.equal(a.peer.firstToneObservations,1);
+});
+test('logs sustained audio playout stalls once while packets and video continue, then logs recovery', async () => {
+  const a = peer('a', 'active'), b = peer('b'), s = session([a.peer, b.peer]);
+  let now = 10000;
+  s.now = () => now;
+  s.audioEnabled = true;
+  s.observeAudio = () => {};
+  const path = { hops: ['origin', 'relay', a.peer.address], complete: true, revision: 1 };
+  a.peer.streamPath = path;
+  a.peer.video.muted = false;
+  a.peer.video.volume = 1;
+  const poll = async (elapsedMs, packets, discarded, seconds) => {
+    now += elapsedMs;
+    a.peer.lastVideoAt = now;
+    for (const { peer } of [a, b]) {
+      peer.pc.getStats = async () => new Map([
+        ['audio', { type: 'inbound-rtp', kind: 'audio', packetsReceived: packets, packetsDiscarded: discarded }],
+        ['playout', { type: 'media-playout', kind: 'audio', totalSamplesDuration: seconds }],
+        ['video', { type: 'inbound-rtp', kind: 'video', framesDecoded: (now - 10000) / 100 }],
+      ]);
+    }
+    await s.poll();
+  };
+  const audioEvents = () => s.events.filter(e => e.type.startsWith('audio-playout-'));
+
+  await poll(0, 100, 0, 2);
+  await poll(3000, 250, 0, 5); // Healthy playout.
+  await poll(3000, 250, 0, 5); // The sender stops sending audio.
+  await poll(3000, 400, 50, 5.2); // Packets return while playout remains stalled.
+  await poll(3000, 550, 150, 5.3);
+  assert.equal(audioEvents().length, 1);
+  assert.deepEqual(audioEvents()[0], {
+    type: 'audio-playout-stall', atMs: 19000, id: 'a', address: a.peer.address, path,
+    packetsReceived: 150, packetsDiscarded: 50, playoutMs: 200, windowMs: 3000,
+  });
+  assert.equal(s.activeId, a.peer.id);
+
+  await poll(3000, 700, 150, 8.3);
+  assert.equal(audioEvents()[1].type, 'audio-playout-recovered');
+  assert.equal(audioEvents()[1].durationMs, 9000);
+
+  a.peer.video.muted = true;
+  await poll(3000, 850, 250, 8.3);
+  await poll(3000, 1000, 350, 8.3);
+  assert.equal(audioEvents().length, 2);
 });

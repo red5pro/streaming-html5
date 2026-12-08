@@ -52,6 +52,18 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   flex-wrap: wrap;
   gap: 8px;
 }
+.redundant-page .log-panel {
+  max-width: none;
+  margin-top: 1.5rem;
+}
+.log-panel__copy {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.log-panel__copy .btn {
+  padding: 0 0.5rem;
+}
 #peers {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
@@ -89,6 +101,23 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 }
 .redundant-page .error {
   color: var(--c-red);
+}
+.stream-path-hop--changed {
+  animation: stream-path-hop-fade 5s ease-out;
+}
+@keyframes stream-path-hop-fade {
+  from {
+    color: var(--c-blue);
+    color: oklch(from var(--c-blue) l calc(c * 1.5) h);
+  }
+  to {
+    color: var(--text);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .stream-path-hop--changed {
+    animation-timing-function: step-end;
+  }
 }
 .view-tabs {
   display: flex;
@@ -139,10 +168,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 .redundancy-options legend {
   color: var(--text-secondary);
 }
-.redundant-page[data-view='diagnostics'] .player-only,
 .redundant-page[data-view='player'] .diagnostic-only,
-.redundant-page[data-view='player'] #peers dl,
-.redundant-page[data-view='player'] #peers button {
+.redundant-page[data-view='player'] #peers dl {
   display: none;
 }
 .redundant-page[data-view='player'] #peers {

@@ -121,27 +121,137 @@ declare global {
   const switchEdge = document.querySelector<HTMLButtonElement>('#switch-edge')!
   const text = (value: unknown): string => (value == null ? '—' : String(value))
   const { log } = wireExampleLog()
+  const logCopyStatus = document.querySelector<HTMLElement>('#log-copy-status')!
+  document.querySelector<HTMLButtonElement>('#log-copy-btn')!.onclick = async (): Promise<void> => {
+    const lines = document.querySelectorAll('#log .log__line')
+    if (!lines.length) {
+      logCopyStatus.textContent = 'Log is empty'
+      return
+    }
+    try {
+      await navigator.clipboard.writeText(Array.from(lines, (line) => line.textContent).join('\n'))
+      logCopyStatus.textContent = 'Copied'
+    } catch {
+      logCopyStatus.textContent = 'Could not copy log'
+    }
+  }
+  document.querySelector('#log-clear-btn')!.addEventListener('click', () => {
+    logCopyStatus.textContent = ''
+  })
   const seen = new WeakSet<object>()
   let selectedView: 'player' | 'diagnostics' = 'player'
   let latestSnapshot: SessionSnapshot = { running: false, peers: [], events: [] }
   let hasPlayed = false
   let silenceSeconds = 5
   let switchingEdge = false
-  const formatStreamPath = (peer: PeerSnapshot): string => {
+  const describeStreamPath = (peer: PeerSnapshot): { key: string; label: string }[] => {
     const path = peer.streamPath
-    if (!path?.hops.length) return `Unknown upstream → Edge ${peer.address}`
-    if (path.complete && path.hops.length === 1) return `Origin + Edge ${path.hops[0]}`
+    const unknown = { key: 'unknown', label: 'Unknown upstream' }
+    if (!path?.hops.length) return [unknown, { key: 'edge', label: `Edge ${peer.address}` }]
+    if (path.complete && path.hops.length === 1)
+      return [{ key: 'edge', label: `Origin + Edge ${path.hops[0]}` }]
     const hops = path.hops.map((address, index) => {
-      if (index === path.hops.length - 1) return `Edge ${address}`
-      return `${index === 0 && path.complete ? 'Origin' : 'Relay'} ${address}`
+      const distanceFromEdge = path.hops.length - 1 - index
+      if (distanceFromEdge === 0) return { key: 'edge', label: `Edge ${address}` }
+      if (index === 0 && path.complete) return { key: 'origin', label: `Origin ${address}` }
+      return { key: `relay-${distanceFromEdge}`, label: `Relay ${address}` }
     })
-    if (!path.complete) hops.unshift('Unknown upstream')
-    return hops.join(' → ')
+    if (!path.complete) hops.unshift(unknown)
+    return hops
+  }
+  const formatStreamPath = (peer: PeerSnapshot): string =>
+    describeStreamPath(peer).map(({ label }) => label).join(' → ')
+  const lastKnownHops = new Map<string, string>()
+  const highlightedAt = new Map<string, number>()
+  let hasCompletePath = false
+  const renderActivePath = (peer: PeerSnapshot | undefined, running: boolean): void => {
+    if (!peer) {
+      if (!running) {
+        lastKnownHops.clear()
+        highlightedAt.clear()
+        hasCompletePath = false
+      }
+      if (activePath.textContent !== 'Stream path: —') activePath.textContent = 'Stream path: —'
+      return
+    }
+    const hops = describeStreamPath(peer)
+    const label = `Stream path: ${hops.map((hop) => hop.label).join(' → ')}`
+    if (activePath.textContent === label) return
+    const complete = peer.streamPath?.complete === true
+    const now = performance.now()
+    const fragment = document.createDocumentFragment()
+    fragment.append('Stream path: ')
+    for (const [index, hop] of hops.entries()) {
+      if (index > 0) fragment.append(' → ')
+      const segment = document.createElement('span')
+      segment.textContent = hop.label
+      if (hop.key !== 'unknown') {
+        const oldHop = lastKnownHops.get(hop.key)
+        if (hasCompletePath && hop.label !== oldHop && (complete || oldHop !== undefined))
+          highlightedAt.set(hop.key, now)
+        lastKnownHops.set(hop.key, hop.label)
+        const changedAt = highlightedAt.get(hop.key)
+        if (changedAt !== undefined && now - changedAt < 5000) {
+          segment.className = 'stream-path-hop--changed'
+          segment.style.animationDelay = `-${now - changedAt}ms`
+        }
+      }
+      fragment.append(segment)
+    }
+    if (complete) {
+      hasCompletePath = true
+      const current = new Set(hops.map(({ key }) => key))
+      for (const key of lastKnownHops.keys()) {
+        if (!current.has(key)) {
+          lastKnownHops.delete(key)
+          highlightedAt.delete(key)
+        }
+      }
+    }
+    activePath.replaceChildren(fragment)
+  }
+  const formatLogEntry = (event: Record<string, unknown>, snapshot: SessionSnapshot): string | undefined => {
+    const peer = snapshot.peers.find(({ id }) => id === event.id)
+    const endpoint = peer ? ` · ${peer.id === snapshot.activeId ? 'Active' : 'Standby'} edge ${peer.address}` : ''
+    const hops = (path: unknown): string => {
+      const value = path as PeerSnapshot['streamPath']
+      return value?.hops?.length ? [...(value.complete ? [] : ['Unknown upstream']), ...value.hops].join(' → ') : 'Unknown'
+    }
+    switch (event.type) {
+      case 'sdk-event':
+        return `${event.event}${endpoint}`
+      case 'stream-path-changed':
+        return `Path changed${endpoint} · ${hops(event.path)}`
+      case 'promotion-requested':
+        return `Playback requested${endpoint} · ${event.reason} · ${hops(event.streamPath)}`
+      case 'standby-requested':
+        return `Standby requested · Edge ${event.address}`
+      case 'first-decoded-video':
+      case 'first-decoded-audio':
+        return `${event.type === 'first-decoded-video' ? 'First video frame' : 'First audio samples'}${endpoint} · ${event.sinceRequestMs} ms`
+      case 'audio-authorized':
+        return 'Audio enabled'
+      case 'audio-playout-stall':
+        return `Audio playout stalled · Active edge ${event.address} · ${hops(event.path)} · played ${event.playoutMs} of ${event.windowMs} ms · ${event.packetsReceived} packets received, ${event.packetsDiscarded} discarded`
+      case 'audio-playout-recovered':
+        return `Audio playout recovered · Active edge ${event.address} · ${hops(event.path)} · after ${event.durationMs} ms`
+      case 'routing-wait':
+        return `Waiting for subscribe routing · HTTP ${event.status}`
+      case 'autoplay-blocked':
+        return `Autoplay blocked${endpoint} · ${event.message}`
+      case 'poll-error':
+        return `Playback check failed · ${event.message}`
+      case 'standby-replenish-error':
+        return `Standby replacement failed · ${event.message}`
+      case 'stopped':
+        return 'Playback stopped'
+    }
   }
   const canPromote = (peer: PeerSnapshot, activeId: SessionSnapshot['activeId']): boolean =>
     peer.id !== activeId &&
     peer.requested === 'standby' &&
     peer.ready &&
+    !peer.error &&
     peer.controlReady &&
     peer.connectionState === 'connected'
   const nextEdge = (snapshot: SessionSnapshot): PeerSnapshot | undefined => {
@@ -170,8 +280,7 @@ declare global {
           : 'Connecting…'
     const edgeLabel = `Active edge: ${active?.address ?? '—'}`
     if (activeEdge.textContent !== edgeLabel) activeEdge.textContent = edgeLabel
-    const pathLabel = `Stream path: ${active ? formatStreamPath(active) : '—'}`
-    if (activePath.textContent !== pathLabel) activePath.textContent = pathLabel
+    renderActivePath(active, snapshot.running)
     switchEdge.disabled = switchingEdge || !nextEdge(snapshot)
     document.querySelector<HTMLElement>('#player-placeholder')!.hidden = !!active
     document.querySelector<HTMLButtonElement>('#stop')!.disabled = !snapshot.running
@@ -205,12 +314,6 @@ declare global {
       if (!details) {
         details = document.createElement('dl')
         article.append(details)
-        const promote = document.createElement('button')
-        promote.type = 'button'
-        promote.className = 'btn btn--secondary'
-        promote.textContent = 'Promote'
-        promote.onclick = () => window.testbed.promote(peer.id).catch(showError)
-        article.append(promote)
       }
       const entries = {
         Endpoint: peer.address,
@@ -237,12 +340,12 @@ declare global {
         dd.textContent = text(value)
         details.append(dt, dd)
       }
-      article.querySelector('button')!.disabled = !canPromote(peer, snapshot.activeId)
     }
     for (const event of snapshot.events) {
       if (!seen.has(event)) {
         seen.add(event)
-        log(JSON.stringify(event))
+        const line = formatLogEntry(event, snapshot)
+        if (line) log(line)
       }
     }
   }
@@ -365,16 +468,6 @@ declare global {
     window.testbed.stop().catch(showError)
   document.querySelector<HTMLButtonElement>('#audio')!.onclick = () =>
     window.testbed.enableAudio().catch(showError)
-  document.querySelector<HTMLButtonElement>('#export')!.onclick = () => {
-    const url = URL.createObjectURL(
-      new Blob([JSON.stringify(window.testbed.snapshot(), null, 2)], { type: 'application/json' })
-    )
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'redundant-subscriber-observations.json'
-    link.click()
-    URL.revokeObjectURL(url)
-  }
   const updateSettings = (): void => {
     document.querySelector<HTMLElement>('#connection-info')!.textContent = settings.useStreamManager
       ? settings.host +

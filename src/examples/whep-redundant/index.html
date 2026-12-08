@@ -86,11 +86,8 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
             <button class="btn btn--secondary" id="start">Start</button
             ><button class="btn btn--secondary" id="stop" type="button" disabled>Stop</button
             ><button class="btn btn--secondary" id="audio" type="button">Enable active audio</button
-            ><button class="btn btn--secondary player-only" id="switch-edge" type="button" disabled>
-              Switch edge
-            </button>
-            <button class="btn btn--secondary diagnostic-only" id="export" type="button">
-              Export observations
+            ><button class="btn btn--secondary" id="switch-edge" type="button" disabled>
+              Switch Edge
             </button>
           </div>
         </form>
@@ -99,23 +96,38 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
         <p id="active-stream-path" aria-live="polite">Stream path: —</p>
         <div id="player-placeholder">Start playback</div>
         <section id="peers" aria-label="Subscriptions"></section>
-        <div class="log-panel diagnostic-only">
-          <div class="log-panel__header">
-            <h2 class="log-panel__title">Log</h2>
+      </section>
+      <section class="log-panel" aria-labelledby="log-heading">
+        <div class="log-panel__header">
+          <div class="log-panel__copy">
+            <h2 class="log-panel__title" id="log-heading">Log</h2>
             <button
               type="button"
-              class="btn btn--ghost log-panel__clear"
-              id="log-clear-btn"
-              aria-label="Clear log"
-              title="Clear log"
+              class="btn btn--ghost"
+              id="log-copy-btn"
+              aria-label="Copy log to clipboard"
+              title="Copy log to clipboard"
             >
               <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M3 6h18M8 6V4h8v2M19 6v14H5V6M10 11v6M14 11v6"></path>
+                <rect x="8" y="8" width="12" height="12" rx="2"></rect>
+                <path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"></path>
               </svg>
             </button>
+            <span id="log-copy-status" role="status"></span>
           </div>
-          <div class="log" id="log"></div>
+          <button
+            type="button"
+            class="btn btn--ghost log-panel__clear"
+            id="log-clear-btn"
+            aria-label="Clear log"
+            title="Clear log"
+          >
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 6h18M8 6V4h8v2M19 6v14H5V6M10 11v6M14 11v6"></path>
+            </svg>
+          </button>
         </div>
+        <div class="log" id="log"></div>
       </section>
     </main>
     <script type="module" src="./index.ts"></script>
