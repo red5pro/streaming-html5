@@ -51,6 +51,16 @@ interface WHIPConfig {
   includeDataChannel?: boolean
   dataChannelConfiguration?: DataChannelConfiguration
   reconnect?: ReconnectConfig
+  optimizationParams?: OptimizationParams
+}
+
+interface OptimizationParams {
+  degradationPreference?:
+    | 'balanced'
+    | 'maintain-framerate'
+    | 'maintain-resolution'
+    | 'maintain-framerate-and-resolution'
+  contentHint?: '' | 'speech' | 'speech-recognition' | 'text' | 'music' | 'detail' | 'motion'
 }
 
 interface ReconnectConfig {
