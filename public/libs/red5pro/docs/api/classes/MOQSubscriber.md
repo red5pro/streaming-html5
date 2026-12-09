@@ -1,8 +1,8 @@
-[**Red5 Pro WebRTC SDK v16.4.0-beta.6**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
-[Red5 Pro WebRTC SDK](../globals.md) / MOQSubscriber
+[Red5 Web SDK](../globals.md) / MOQSubscriber
 
 # Class: MOQSubscriber
 
@@ -104,11 +104,11 @@ Base class for an Event Emitter.
 
 ### getRendererView()
 
-> **getRendererView**(): `HTMLVideoElement` \| `HTMLCanvasElement` \| `undefined`
+> **getRendererView**(): `HTMLCanvasElement` \| `HTMLVideoElement` \| `undefined`
 
 #### Returns
 
-`HTMLVideoElement` \| `HTMLCanvasElement` \| `undefined`
+`HTMLCanvasElement` \| `HTMLVideoElement` \| `undefined`
 
 ***
 
@@ -279,9 +279,43 @@ Call from a click/tap/keydown handler when `MOQ.Audio.Blocked` fires.
 
 ***
 
+### seek()
+
+> **seek**(`timeMs`): `Promise`\<`void`\>
+
+#### Parameters
+
+##### timeMs
+
+`number`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### seekToLive()
+
+> **seekToLive**(): `Promise`\<`void`\>
+
+Seek to the newest entry of the media timeline. Playback lands on the
+latest indexed keyframe group and then continues into live delivery, so it
+trails the live edge by up to one keyframe interval.
+Resolves without seeking when there is no player or the timeline is not seekable.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
 ### selectAudioTrack()
 
 > **selectAudioTrack**(`trackName`, `autoQualityResume?`): `Promise`\<`void`\>
+
+Retune to one audio choice in the current presentation.
+The second argument is accepted for compatibility and is not applied.
 
 #### Parameters
 
@@ -299,19 +333,44 @@ Call from a click/tap/keydown handler when `MOQ.Audio.Blocked` fires.
 
 ***
 
-### selectVideoTrack()
+### selectPresentation()
 
-> **selectVideoTrack**(`trackName`, `autoQualityResume?`): `Promise`\<`void`\>
+> **selectPresentation**(`selection`): `Promise`\<`void`\>
+
+Stop the session and subscribe again with `selection`.
+One change runs at a time. The current program, view, or audio choice
+returns without a restart. A failed start restores the previous selection.
 
 #### Parameters
 
-##### trackName
+##### selection
 
-`string`
+`SelectionConfig`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### selectVideoTrack()
+
+> **selectVideoTrack**(`track`, `autoQualityResume?`): `Promise`\<`void`\>
+
+Switch rendition inside the current view. A different view or program
+is rejected by the player and is not retuned here.
+
+A manual switch leaves automatic quality off. Pass `true` to resume it.
+
+#### Parameters
+
+##### track
+
+`string` \| `TrackRefConfig`
 
 ##### autoQualityResume?
 
-`boolean` = `true`
+`boolean` = `false`
 
 #### Returns
 
@@ -381,7 +440,13 @@ Call from a click/tap/keydown handler when `MOQ.Audio.Blocked` fires.
 
 ### subscribe()
 
-> **subscribe**(): `Promise`\<`MOQSubscriber`\>
+> **subscribe**(`onPlayer?`): `Promise`\<`MOQSubscriber`\>
+
+#### Parameters
+
+##### onPlayer?
+
+(`player`) => `void`
 
 #### Returns
 
@@ -433,7 +498,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### unsubscribe()
 
-> **unsubscribe**(`_internal?`, `clearCatalog?`): `Promise`\<`MOQSubscriber`\>
+> **unsubscribe**(`_internal?`, `clearCatalog?`, `callerStop?`): `Promise`\<`MOQSubscriber`\>
 
 #### Parameters
 
@@ -444,6 +509,10 @@ Dispatch an event to be handled by any assigned callbacks.
 ##### clearCatalog?
 
 `boolean` = `false`
+
+##### callerStop?
+
+`boolean` = `true`
 
 #### Returns
 
