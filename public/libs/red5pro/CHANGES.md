@@ -9,7 +9,13 @@
 - feat: Bundle files `red5-web-sdk.min.js` / `red5-web-sdk.esm.min.js` (replacing `red5pro-sdk*.js`).
 - feat: Focused CDN/npm builds `red5-web-sdk-webrtc` and `red5-web-sdk-moq` (same `red5websdk` global). Import `red5-web-sdk/webrtc` or `red5-web-sdk/moq`. Load one script per page.
 - Default `mediaElementId` values, `red5pro-media.css`, and event strings are unchanged.
-
+- playa: 0.7.0
+- fix: MOQ publisher rejects every incoming FETCH with that draft's `NOT_SUPPORTED` and `FETCH is not supported`, and leaves subscriptions running (Todd Anderson).
+- fix: MOQ publisher sets `firstObject` on video and audio subgroups for request-stream drafts 18 and 22 (Todd Anderson).
+- feat: LOC-05 Codec String on MOQ publisher media objects (Todd Anderson).
+- feat: MOQ publisher reports the largest delivered object for each accepted subscription (Todd Anderson).
+- feat: `MOQSubscriber.seekToLive()` seeks to the newest media-timeline entry (Todd Anderson).
+- feat: `timelines.alignAudioGroups` publishes MOQ audio inside the primary video group so a media-timeline location addresses both tracks (Todd Anderson).
 
 ## 16.4.0
 

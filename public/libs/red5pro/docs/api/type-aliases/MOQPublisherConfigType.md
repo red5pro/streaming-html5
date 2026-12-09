@@ -1,4 +1,4 @@
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -170,6 +170,14 @@ lower rungs are generated via OffscreenCanvas + track generators.
 ### streamName?
 
 > `optional` **streamName?**: `string`
+
+***
+
+### timelines?
+
+> `optional` **timelines?**: `MOQPublisherTimelinesConfig`
+
+Optional timeline track publishing controls.
 
 ***
 

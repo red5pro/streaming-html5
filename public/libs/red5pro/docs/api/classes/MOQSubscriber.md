@@ -1,4 +1,4 @@
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -272,6 +272,37 @@ Assign a callback handler to an event type.
 
 Resume the AudioContext after a user gesture.
 Call from a click/tap/keydown handler when `MOQ.Audio.Blocked` fires.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### seek()
+
+> **seek**(`timeMs`): `Promise`\<`void`\>
+
+#### Parameters
+
+##### timeMs
+
+`number`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### seekToLive()
+
+> **seekToLive**(): `Promise`\<`void`\>
+
+Seek to the newest entry of the media timeline. Playback lands on the
+latest indexed keyframe group and then continues into live delivery, so it
+trails the live edge by up to one keyframe interval.
+Resolves without seeking when there is no player or the timeline is not seekable.
 
 #### Returns
 

@@ -1,8 +1,8 @@
-[**Red5 Web SDK v17.0.0-beta.2**](README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](README.md)
 
 ***
 
-# Red5 Web SDK v17.0.0-beta.2
+# Red5 Web SDK v17.0.0-beta.4
 
 Red5 Web SDK
 

@@ -1,8 +1,8 @@
 # LLM Docs Index
 
 - project: red5-web-sdk
-- version: 17.0.0-beta.2
-- generated_at: 2026-11-18T21:28:13.398Z
+- version: 17.0.0-beta.4
+- generated_at: 2026-12-09T13:47:07.587Z
 
 ## Included Markdown Files
 

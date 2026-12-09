@@ -92,13 +92,14 @@ The `init()` call accepts `MOQSubscriberConfigType`.
 | `host` | [x]* | `undefined` | Relay host when `endpoint` is omitted. |
 | `streamName` | [x]* | `undefined` | Stream name used for namespace derivation. |
 | `namespace` | [-] | `app/streamName` | Namespace to subscribe from. |
+| `catalogTrackName` | [-] | player `catalog` | Track the player subscribes as the catalog. Omit the field to leave that player default. |
 | `protocol` | [x] | `https` | Relay protocol (`ws`, `wss`, `http`, `https`). |
 | `port` | [x] | `4433` | Relay port. |
 | `app` | [x] | `live` | App scope for namespace fallback. |
 | `mediaElementId` | [-] | `red5pro-subscriber` | Target render element id. |
 | `canvasElementId` | [-] | `undefined` | Optional canvas element id used by LOC rendering path. |
 | `videoAudioElementId` | [-] | `undefined` | Optional media element id used by alternate paths. |
-| `draftVersion` | [-] | auto | MoQ transport draft version. |
+| `draftVersion` | [-] | auto | MoQ transport draft. Omit to negotiate. The client speaks `14`, `16`, `18`, and `22`. |
 | `certKey` | [-] | `undefined` | Certificate hash input for WebTransport setup. |
 | `authorization` | [-] | `undefined` | Optional CAT credentials attached to the MoQT connection. See [Authorization](#authorization). |
 | `lateFrameThreshold` | [-] | `100` | Late frame threshold in ms for playback adaptation. |
@@ -121,6 +122,10 @@ The `init()` call accepts `MOQSubscriberConfigType`.
 | `messageChannel` | [-] | `{ enabled: false, mode: 'shared' }` | Optional internally managed `MOQMessageChannel`. `mode: 'shared'` reuses subscriber/player `MoqtConnection`; `mode: 'sidecar'` creates a separate MoQT session for messaging. |
 
 `*` Required when `endpoint` is not provided.
+
+`catalogTrackName` is copied onto `MoqtPlayer` only when `subscribe()` is given a name. `prefetchCatalog` still requests the HTTP catalog for the namespace. That request does not send `catalogTrackName` or the CAT token.
+
+Drafts 18 and 22 are request-stream drafts. A publisher sets `firstObject` on media subgroups for both. Drafts 14 and 16 omit that flag. Draft 23 is present in the installed transport as an untested opt-in. The examples do not offer it. A chosen `draftVersion` is passed through to the player.
 
 ### Tune-in selection
 
@@ -272,6 +277,10 @@ subscriber.off('*', onSubscriberEvent)
 | `TRACK_SUBSCRIBE_FAILED` | `MOQ.Track.Subscribe.Failed` | Track subscription failed. |
 | `TRACK_UNSUBSCRIBE` | `MOQ.Track.Unsubscribe` | Track unsubscribed. |
 | `FIRST_FRAME` | `MOQ.FirstFrame` | First frame rendered. |
+| `SAP_EVENT` | `MOQ.SAP.Event` | SAP timeline update from a CMSF SAP `eventtimeline` track (for example `video-sap-timeline`). Payload includes `type`, `entries`, and `trackName`. |
+| `EVENT_TIMELINE` | `MOQ.Event.Timeline` | Generic (non-SAP) `eventtimeline` object. Payload includes `type`, `eventType`, `records`, and `trackName`. |
+| `TIMELINE_LOADED` | `MOQ.Timeline.Loaded` | First parsed `mediatimeline` payload (catalog track `timeline`). Payload includes `trackName`, `entryCount`, `duration`, and `seekable`. |
+| `TIMELINE_UPDATED` | `MOQ.Timeline.Updated` | Subsequent `mediatimeline` snapshots as the live index grows. Same payload shape as `TIMELINE_LOADED`. |
 | `STATS_REPORT` | `MOQ.Stats.Report` | Stats report emitted when enabled. |
 | `AUDIO_BLOCKED` | `MOQ.Audio.Blocked` | Browser blocked audio output pending user gesture. |
 | `AUDIO_UNBLOCKED` | `MOQ.Audio.Unblocked` | Audio output resumed after user gesture. |
@@ -330,7 +339,13 @@ await subscriber.selectVideoTrack({ name: 'video-1', namespace: ['live/cam'] })
 await subscriber.selectVideoTrack('video-1', true) // resume automatic quality
 await subscriber.selectPresentation({ renderGroup: 1, videoAltGroup: 2 })
 await subscriber.selectAudioTrack('audio-1')
+await subscriber.seek(30000) // media time in ms, from the `timeline` track
+await subscriber.seekToLive()
 ```
+
+`seek(timeMs)` and `seekToLive()` need a `timeline` (`mediatimeline`) track in the catalog. Check `seekable` on `MOQ.Timeline.Loaded` / `MOQ.Timeline.Updated`. Both resolve when the player accepts the request, before media from the new position has played.
+
+`seekToLive()` seeks to the timeline's current `duration`, the media time of the newest indexed keyframe. The `timeline` subscription keeps updating while you are seeked into the past, so this is always the latest known position. Playback lands on that keyframe group and then continues into live delivery, so it trails the live edge by up to one publisher keyframe interval. It resolves without seeking when there is no player or the timeline is not seekable, and passes player seek errors through.
 
 `selectVideoTrack` switches rendition inside the view already playing. It does not change program or view. A track in another alternate group is rejected by the player, and that error is returned as-is.
 

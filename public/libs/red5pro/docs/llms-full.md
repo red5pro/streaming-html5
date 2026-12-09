@@ -1,8 +1,8 @@
 # Red5 Web SDK - LLM Reference
 
 - project: red5-web-sdk
-- version: 17.0.0-beta.2
-- generated_at: 2026-11-18T21:28:13.398Z
+- version: 17.0.0-beta.4
+- generated_at: 2026-12-09T13:47:07.587Z
 
 ## Included Files
 
@@ -120,7 +120,13 @@
 - feat: Bundle files `red5-web-sdk.min.js` / `red5-web-sdk.esm.min.js` (replacing `red5pro-sdk*.js`).
 - feat: Focused CDN/npm builds `red5-web-sdk-webrtc` and `red5-web-sdk-moq` (same `red5websdk` global). Import `red5-web-sdk/webrtc` or `red5-web-sdk/moq`. Load one script per page.
 - Default `mediaElementId` values, `red5pro-media.css`, and event strings are unchanged.
-
+- playa: 0.7.0
+- fix: MOQ publisher rejects every incoming FETCH with that draft's `NOT_SUPPORTED` and `FETCH is not supported`, and leaves subscriptions running (Todd Anderson).
+- fix: MOQ publisher sets `firstObject` on video and audio subgroups for request-stream drafts 18 and 22 (Todd Anderson).
+- feat: LOC-05 Codec String on MOQ publisher media objects (Todd Anderson).
+- feat: MOQ publisher reports the largest delivered object for each accepted subscription (Todd Anderson).
+- feat: `MOQSubscriber.seekToLive()` seeks to the newest media-timeline entry (Todd Anderson).
+- feat: `timelines.alignAudioGroups` publishes MOQ audio inside the primary video group so a media-timeline location addresses both tracks (Todd Anderson).
 
 ## 16.4.0
 
@@ -2610,7 +2616,7 @@ The `init()` call accepts `MOQPublisherConfigType`.
 | `port` | [x] | `4433` | Relay port. |
 | `app` | [x] | `live` | App scope used in namespace fallback. |
 | `namespace` | [-] | `app/streamName` | MOQ namespace to publish. |
-| `draftVersion` | [-] | auto | MoQ transport draft version. |
+| `draftVersion` | [-] | auto | MoQ transport draft. Omit to negotiate. The client speaks `14`, `16`, `18`, and `22`. |
 | `certKey` | [-] | `undefined` | Certificate hash input for WebTransport setup. |
 | `authorization` | [-] | `undefined` | Optional CAT credentials attached to the MoQT connection. See [Authorization](#authorization). |
 | `keyFramerate` | [-] | `2000` | Keyframe interval in milliseconds. |
@@ -2625,12 +2631,17 @@ The `init()` call accepts `MOQPublisherConfigType`.
 | `maxVideoQueue` | [-] | `120` | Max queued encoded video chunks per track before shed policy. |
 | `maxAudioQueue` | [-] | `240` | Max queued encoded audio chunks per track before shed policy. |
 | `simulcast` | [-] | `{ enabled: false, rungs: 3 }` | Optional simulcast ladder. When `enabled`, `rungs` is either a count (`1..3`) or an explicit `SimulcastVariant[]`. Source/captured video is always the top rung; lower rungs are generated (auto: ½ resolution/bitrate each step, and ½ fps when top FPS ≥ 60). |
+| `timelines` | [-] | `{ enabled: true, alignAudioGroups: false }` | Optional timeline-track publishing controls. When enabled and at least one video track exists, publisher advertises `timeline` (`mediatimeline`) and `video-sap-timeline` (`eventtimeline`) catalog tracks and emits timeline objects from primary video keyframes. |
 | `messageChannel` | [-] | `{ enabled: false, mode: 'shared' }` | Optional internally managed `MOQMessageChannel`. `mode: 'shared'` reuses publisher's `MoqtConnection`; `mode: 'sidecar'` creates a separate MoQT session for messaging. |
 | `stats` | [-] | `undefined` | Optional stats monitor configuration. |
 | `connectionParams` | [-] | `undefined` | Additional params used for stats metadata and endpoint context. |
 | `moqLogLevel` | [-] | `none` | Log level passed to MOQ components. |
 
 `*` Required when `endpoint` is not provided.
+
+Drafts 18 and 22 are request-stream drafts. On those drafts the publisher sets `firstObject` when it opens a video, audio, catalog, or timeline subgroup. Drafts 14 and 16 omit that flag. Draft 23 is present in the installed transport as an untested opt-in. The examples do not offer it.
+
+This publisher keeps no FETCH history. Every incoming FETCH, whether the track is known or not, is rejected with that draft's `NOT_SUPPORTED` and the reason `FETCH is not supported`. The rejection does not clear a subscription or stop object sends.
 
 ### Authorization
 
@@ -2663,6 +2674,17 @@ authorization: {
 - Video and audio encoders are registered before the namespace is announced. A catalog subscribe is held until that registration finishes, so the published catalog includes every rung and audio track.
 - Additional non-ladder video tracks already present on the input stream (for example screenshare) are preserved after the ladder tracks.
 - Requires Chromium insertable-streams APIs (`MediaStreamTrackProcessor` / `MediaStreamTrackGenerator`).
+
+### Timeline tracks
+
+- `timelines.enabled` defaults to `true`.
+- When enabled, the catalog includes:
+  - `timeline` (`packaging: 'mediatimeline'`, `mimeType: 'application/json'`)
+  - `video-sap-timeline` (`packaging: 'eventtimeline'`, `eventType: 'urn:mpeg:dash:sap:2011'`)
+- Timeline dependencies are wired to primary video (`video-0`) and available audio tracks.
+- `timeline` objects are full index snapshots. `video-sap-timeline` publishes one SAP record per primary-video keyframe group.
+- Set `timelines: { enabled: false }` to suppress both catalog tracks and timeline publication.
+- By default each audio chunk is its own group, so `timeline` Group IDs (taken from `video-0`) do not address audio. Set `timelines: { alignAudioGroups: true }` to publish audio as consecutive objects in the current `video-0` group, on one subgroup per group. A timeline location then addresses every track it depends on. Audio chunks captured before the first video keyframe are dropped. With no video track, audio keeps one group per chunk.
 
 ### Managed MessageChannel notes
 
@@ -2714,7 +2736,7 @@ publisher.off('*', onPublisherEvent)
 | `RELAY_MESSAGE` | `MOQ.Relay.Message` | Relay control message received. |
 | `RELAY_ERROR` | `MOQ.Relay.Error` | Relay/session error reported. |
 | `RELAY_CLOSE` | `MOQ.Relay.Close` | Relay/session closed. |
-| `ENCODER_ERROR` | `MOQ.Encoder.Error` | Encoder or capture pipeline error. Payload includes `encoder` (`media` / `video` / `audio` / `catalog`), `error` (message), and `terminal` (`true` when publish setup cannot continue). Missing `MediaStreamTrackProcessor` emits `{ encoder: 'media', code: 'MEDIA_STREAM_TRACK_PROCESSOR_UNAVAILABLE', feature: 'MediaStreamTrackProcessor', terminal: true }` and then `PUBLISH_FAIL`. |
+| `ENCODER_ERROR` | `MOQ.Encoder.Error` | Encoder or capture pipeline error. Payload includes `encoder` (`media` / `video` / `audio` / `catalog` / `timeline`), `error` (message), and `terminal` (`true` when publish setup cannot continue). Missing `MediaStreamTrackProcessor` emits `{ encoder: 'media', code: 'MEDIA_STREAM_TRACK_PROCESSOR_UNAVAILABLE', feature: 'MediaStreamTrackProcessor', terminal: true }` and then `PUBLISH_FAIL`. |
 | `SEND_STATS` | `MOQ.Send.Stats` | Per-track send counters after a media object is published. Payload includes `trackName`, `role`, role-specific counters (`videoFrames`/`keyframeCount` or `audioChunks`), send-timing fields (see **Send timing diagnostics** below), a `tracks` snapshot keyed by track name with the same per-track fields, and capture-pin fields (see **Capture timestamp pins** below). |
 | `TIMESTAMP_PINNED` | `MOQ.Timestamp.Pinned` | Fired once when both audio and video capture clocks have been pinned and the video warm-up has finished. Same pin-field shape as `SEND_STATS`. |
 | `TIMESTAMP_REPINNED` | `MOQ.Timestamp.Repinned` | A capture offset was corrected by ≥100ms after objects of that kind were already sent. Payload adds `track` (`'audio'` / `'video'`) and `correctionMs` to the pin fields. For video, the SDK forces a keyframe so the corrected timeline starts on a new group. |
@@ -2932,13 +2954,14 @@ The `init()` call accepts `MOQSubscriberConfigType`.
 | `host` | [x]* | `undefined` | Relay host when `endpoint` is omitted. |
 | `streamName` | [x]* | `undefined` | Stream name used for namespace derivation. |
 | `namespace` | [-] | `app/streamName` | Namespace to subscribe from. |
+| `catalogTrackName` | [-] | player `catalog` | Track the player subscribes as the catalog. Omit the field to leave that player default. |
 | `protocol` | [x] | `https` | Relay protocol (`ws`, `wss`, `http`, `https`). |
 | `port` | [x] | `4433` | Relay port. |
 | `app` | [x] | `live` | App scope for namespace fallback. |
 | `mediaElementId` | [-] | `red5pro-subscriber` | Target render element id. |
 | `canvasElementId` | [-] | `undefined` | Optional canvas element id used by LOC rendering path. |
 | `videoAudioElementId` | [-] | `undefined` | Optional media element id used by alternate paths. |
-| `draftVersion` | [-] | auto | MoQ transport draft version. |
+| `draftVersion` | [-] | auto | MoQ transport draft. Omit to negotiate. The client speaks `14`, `16`, `18`, and `22`. |
 | `certKey` | [-] | `undefined` | Certificate hash input for WebTransport setup. |
 | `authorization` | [-] | `undefined` | Optional CAT credentials attached to the MoQT connection. See [Authorization](#authorization). |
 | `lateFrameThreshold` | [-] | `100` | Late frame threshold in ms for playback adaptation. |
@@ -2961,6 +2984,10 @@ The `init()` call accepts `MOQSubscriberConfigType`.
 | `messageChannel` | [-] | `{ enabled: false, mode: 'shared' }` | Optional internally managed `MOQMessageChannel`. `mode: 'shared'` reuses subscriber/player `MoqtConnection`; `mode: 'sidecar'` creates a separate MoQT session for messaging. |
 
 `*` Required when `endpoint` is not provided.
+
+`catalogTrackName` is copied onto `MoqtPlayer` only when `subscribe()` is given a name. `prefetchCatalog` still requests the HTTP catalog for the namespace. That request does not send `catalogTrackName` or the CAT token.
+
+Drafts 18 and 22 are request-stream drafts. A publisher sets `firstObject` on media subgroups for both. Drafts 14 and 16 omit that flag. Draft 23 is present in the installed transport as an untested opt-in. The examples do not offer it. A chosen `draftVersion` is passed through to the player.
 
 ### Tune-in selection
 
@@ -3112,6 +3139,10 @@ subscriber.off('*', onSubscriberEvent)
 | `TRACK_SUBSCRIBE_FAILED` | `MOQ.Track.Subscribe.Failed` | Track subscription failed. |
 | `TRACK_UNSUBSCRIBE` | `MOQ.Track.Unsubscribe` | Track unsubscribed. |
 | `FIRST_FRAME` | `MOQ.FirstFrame` | First frame rendered. |
+| `SAP_EVENT` | `MOQ.SAP.Event` | SAP timeline update from a CMSF SAP `eventtimeline` track (for example `video-sap-timeline`). Payload includes `type`, `entries`, and `trackName`. |
+| `EVENT_TIMELINE` | `MOQ.Event.Timeline` | Generic (non-SAP) `eventtimeline` object. Payload includes `type`, `eventType`, `records`, and `trackName`. |
+| `TIMELINE_LOADED` | `MOQ.Timeline.Loaded` | First parsed `mediatimeline` payload (catalog track `timeline`). Payload includes `trackName`, `entryCount`, `duration`, and `seekable`. |
+| `TIMELINE_UPDATED` | `MOQ.Timeline.Updated` | Subsequent `mediatimeline` snapshots as the live index grows. Same payload shape as `TIMELINE_LOADED`. |
 | `STATS_REPORT` | `MOQ.Stats.Report` | Stats report emitted when enabled. |
 | `AUDIO_BLOCKED` | `MOQ.Audio.Blocked` | Browser blocked audio output pending user gesture. |
 | `AUDIO_UNBLOCKED` | `MOQ.Audio.Unblocked` | Audio output resumed after user gesture. |
@@ -3170,7 +3201,13 @@ await subscriber.selectVideoTrack({ name: 'video-1', namespace: ['live/cam'] })
 await subscriber.selectVideoTrack('video-1', true) // resume automatic quality
 await subscriber.selectPresentation({ renderGroup: 1, videoAltGroup: 2 })
 await subscriber.selectAudioTrack('audio-1')
+await subscriber.seek(30000) // media time in ms, from the `timeline` track
+await subscriber.seekToLive()
 ```
+
+`seek(timeMs)` and `seekToLive()` need a `timeline` (`mediatimeline`) track in the catalog. Check `seekable` on `MOQ.Timeline.Loaded` / `MOQ.Timeline.Updated`. Both resolve when the player accepts the request, before media from the new position has played.
+
+`seekToLive()` seeks to the timeline's current `duration`, the media time of the newest indexed keyframe. The `timeline` subscription keeps updating while you are seeked into the past, so this is always the latest known position. Playback lands on that keyframe group and then continues into live delivery, so it trails the live edge by up to one publisher keyframe interval. It resolves without seeking when there is no player or the timeline is not seekable, and passes player seek errors through.
 
 `selectVideoTrack` switches rendition inside the view already playing. It does not change program or view. A track in another alternate group is rejected by the player, and that error is returned as-is.
 
@@ -4509,7 +4546,7 @@ The following events are dispatched by the underlying pubnub integration and bub
 
 ### Source: `docs/api/classes/Event.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -4577,7 +4614,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/EventEmitter.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -4688,7 +4725,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/HLSSubscriber.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -5092,7 +5129,7 @@ Unsubscribe from the HLS stream.
 
 ### Source: `docs/api/classes/LiveSeekClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -5960,7 +5997,7 @@ The channel to unsubscribe from.
 
 ### Source: `docs/api/classes/MessageChannel.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -6713,7 +6750,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/classes/MessageChannelEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -6815,7 +6852,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/MessageTransportStateEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -6917,7 +6954,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/MOQCatalog.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -7143,7 +7180,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/MOQMessageChannel.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -7398,7 +7435,7 @@ Call before `open()`.
 
 ### Source: `docs/api/classes/MOQPublisher.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -7700,7 +7737,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/MOQSubscriber.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -7981,6 +8018,37 @@ Call from a click/tap/keydown handler when `MOQ.Audio.Blocked` fires.
 
 ***
 
+### seek()
+
+> **seek**(`timeMs`): `Promise`\<`void`\>
+
+#### Parameters
+
+##### timeMs
+
+`number`
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
+### seekToLive()
+
+> **seekToLive**(): `Promise`\<`void`\>
+
+Seek to the newest entry of the media timeline. Playback lands on the
+latest indexed keyframe group and then continues into live delivery, so it
+trails the live edge by up to one keyframe interval.
+Resolves without seeking when there is no player or the timeline is not seekable.
+
+#### Returns
+
+`Promise`\<`void`\>
+
+***
+
 ### selectAudioTrack()
 
 > **selectAudioTrack**(`trackName`, `autoQualityResume?`): `Promise`\<`void`\>
@@ -8191,7 +8259,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/PlaybackController.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -8520,7 +8588,7 @@ Unmute the media element.
 
 ### Source: `docs/api/classes/PlaybackControls.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -8857,7 +8925,7 @@ The event to trigger.
 
 ### Source: `docs/api/classes/PublisherEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -8959,7 +9027,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/PubNubClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -9179,7 +9247,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/PubNubEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -9281,7 +9349,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/SourceHandler.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -9716,7 +9784,7 @@ Unpublish the media element.
 
 ### Source: `docs/api/classes/SourceHandlerImpl.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -10130,7 +10198,7 @@ Unpublish the media element.
 
 ### Source: `docs/api/classes/SubscriberEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -10232,7 +10300,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/WHEPClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -10999,7 +11067,7 @@ The channel to unsubscribe from.
 
 ### Source: `docs/api/classes/WHIPClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -11605,7 +11673,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/enumerations/MessageChannelEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -11651,7 +11719,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/enumerations/MessageTransportStateEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -11685,7 +11753,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/enumerations/MOQSubscriberEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -11833,6 +11901,18 @@ The optimization parameters to update.
 
 ***
 
+### SEEKED
+
+> **SEEKED**: `"MOQ.Seek.Seeked"`
+
+***
+
+### SEEKING
+
+> **SEEKING**: `"MOQ.Seek.Seeking"`
+
+***
+
 ### SELECTION\_CHANGED
 
 > **SELECTION\_CHANGED**: `"MOQ.Selection.Changed"`
@@ -11927,6 +12007,18 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ***
 
+### TIMELINE\_LOADED
+
+> **TIMELINE\_LOADED**: `"MOQ.Timeline.Loaded"`
+
+***
+
+### TIMELINE\_UPDATED
+
+> **TIMELINE\_UPDATED**: `"MOQ.Timeline.Updated"`
+
+***
+
 ### TRACK\_ENDED
 
 > **TRACK\_ENDED**: `"MOQ.Track.Ended"`
@@ -11949,9 +12041,15 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 > **TRACK\_UNSUBSCRIBE**: `"MOQ.Track.Unsubscribe"`
 
+***
+
+### UNSTALL
+
+> **UNSTALL**: `"MOQ.Unstall"`
+
 ### Source: `docs/api/enumerations/PlaybackAudioEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -11973,7 +12071,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PlaybackState.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12013,7 +12111,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PlaybackVideoEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12059,7 +12157,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PublishAudioEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12077,7 +12175,7 @@ Enumeration of Audio Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/PublisherEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12201,7 +12299,7 @@ Enumeration of Audio Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/PublishVideoEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12255,7 +12353,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/PubNubEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12343,7 +12441,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/RTCPublisherEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12479,7 +12577,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/RTCSubscriberEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12615,7 +12713,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/StatsEndpointType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12643,7 +12741,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/SubscriberEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12815,7 +12913,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/WebRTCConnectionEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12849,7 +12947,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/functions/getRecordedLogs.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12869,7 +12967,7 @@ Array of recorded log messages.
 
 ### Source: `docs/api/functions/getVersion.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12887,7 +12985,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/functions/setLogLevel.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -12913,11 +13011,11 @@ Get the version of the SDK.
 
 ### Source: `docs/api/globals.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](README.md)
 
 ***
 
-# Red5 Web SDK v17.0.0-beta.2
+# Red5 Web SDK v17.0.0-beta.4
 
 Red5 Web SDK
 
@@ -13015,7 +13113,7 @@ Red5 Web SDK
 
 ### Source: `docs/api/interfaces/EventEmitterInterface.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13089,7 +13187,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/interfaces/MOQPresentation.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13147,7 +13245,7 @@ Grouping stays in the player; this only names what that model already offers.
 
 ### Source: `docs/api/interfaces/MOQPresentationChoice.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13190,7 +13288,7 @@ One program, view, or audio language the catalog model offers.
 
 ### Source: `docs/api/interfaces/MOQPresentationVideo.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13220,7 +13318,7 @@ A rendition inside the adopted view. `reference` is the in-session video identit
 
 ### Source: `docs/api/README.md`
 
-**Red5 Web SDK v17.0.0-beta.2**
+**Red5 Web SDK v17.0.0-beta.4**
 
 ***
 
@@ -13500,7 +13598,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/BandwidthConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13524,7 +13622,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/HLSSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13594,7 +13692,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/LiveSeekConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13612,7 +13710,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/LiveSeekOptions.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13660,7 +13758,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MediaConstraintRange.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13696,7 +13794,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MediaConstraints.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13720,7 +13818,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MOQCatalogConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13798,7 +13896,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MOQDataChannelConfiguration.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13842,7 +13940,7 @@ Prefer datagram send path for outbound messages.
 
 ### Source: `docs/api/type-aliases/MOQMessageChannelConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -13854,7 +13952,7 @@ Prefer datagram send path for outbound messages.
 
 ### Source: `docs/api/type-aliases/MOQPublisherConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14029,13 +14127,21 @@ lower rungs are generated via OffscreenCanvas + track generators.
 
 ***
 
+### timelines?
+
+> `optional` **timelines?**: `MOQPublisherTimelinesConfig`
+
+Optional timeline track publishing controls.
+
+***
+
 ### videoEncoding?
 
 > `optional` **videoEncoding?**: [`PublishVideoEncoder`](../enumerations/PublishVideoEncoder.md)
 
 ### Source: `docs/api/type-aliases/MOQSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14083,6 +14189,15 @@ Omitted: catalog order.
 ### catalogBootstrap?
 
 > `optional` **catalogBootstrap?**: `MOQCatalogBootstrap`
+
+***
+
+### catalogTrackName?
+
+> `optional` **catalogTrackName?**: `string`
+
+Track the player subscribes as the catalog.
+Omitted: the player default, `catalog`.
 
 ***
 
@@ -14275,7 +14390,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCPublisherConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14465,7 +14580,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14639,7 +14754,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCWhepSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14661,7 +14776,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCWhipPublisherConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14683,7 +14798,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/StatsConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14721,7 +14836,7 @@ Configuration for RTC Stats Monitoring.
 
 ### Source: `docs/api/type-aliases/VideoConstraints.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14757,7 +14872,7 @@ Configuration for RTC Stats Monitoring.
 
 ### Source: `docs/api/variables/Capability.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -14779,7 +14894,7 @@ Configuration for RTC Stats Monitoring.
 
 ### Source: `docs/api/variables/default.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15053,7 +15168,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultHLSSubscriberConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15065,7 +15180,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultLiveSeekConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15077,7 +15192,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQCatalogConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15089,7 +15204,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQDataChannelConfiguration.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15101,7 +15216,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQMessageChannelConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15113,7 +15228,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQPublisherConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15125,7 +15240,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQSubscriberConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15137,7 +15252,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultStatsConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15149,7 +15264,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultWhepSubscriberConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15161,7 +15276,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultWhipPublisherConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15173,7 +15288,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/LOG_LEVELS.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -15211,7 +15326,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/PlaybackStateReadableMap.md`
 
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -16323,7 +16438,7 @@ The `init()` call accepts `MOQPublisherConfigType`.
 | `port` | [x] | `4433` | Relay port. |
 | `app` | [x] | `live` | App scope used in namespace fallback. |
 | `namespace` | [-] | `app/streamName` | MOQ namespace to publish. |
-| `draftVersion` | [-] | auto | MoQ transport draft version. |
+| `draftVersion` | [-] | auto | MoQ transport draft. Omit to negotiate. The client speaks `14`, `16`, `18`, and `22`. |
 | `certKey` | [-] | `undefined` | Certificate hash input for WebTransport setup. |
 | `authorization` | [-] | `undefined` | Optional CAT credentials attached to the MoQT connection. See [Authorization](#authorization). |
 | `keyFramerate` | [-] | `2000` | Keyframe interval in milliseconds. |
@@ -16338,12 +16453,17 @@ The `init()` call accepts `MOQPublisherConfigType`.
 | `maxVideoQueue` | [-] | `120` | Max queued encoded video chunks per track before shed policy. |
 | `maxAudioQueue` | [-] | `240` | Max queued encoded audio chunks per track before shed policy. |
 | `simulcast` | [-] | `{ enabled: false, rungs: 3 }` | Optional simulcast ladder. When `enabled`, `rungs` is either a count (`1..3`) or an explicit `SimulcastVariant[]`. Source/captured video is always the top rung; lower rungs are generated (auto: ½ resolution/bitrate each step, and ½ fps when top FPS ≥ 60). |
+| `timelines` | [-] | `{ enabled: true, alignAudioGroups: false }` | Optional timeline-track publishing controls. When enabled and at least one video track exists, publisher advertises `timeline` (`mediatimeline`) and `video-sap-timeline` (`eventtimeline`) catalog tracks and emits timeline objects from primary video keyframes. |
 | `messageChannel` | [-] | `{ enabled: false, mode: 'shared' }` | Optional internally managed `MOQMessageChannel`. `mode: 'shared'` reuses publisher's `MoqtConnection`; `mode: 'sidecar'` creates a separate MoQT session for messaging. |
 | `stats` | [-] | `undefined` | Optional stats monitor configuration. |
 | `connectionParams` | [-] | `undefined` | Additional params used for stats metadata and endpoint context. |
 | `moqLogLevel` | [-] | `none` | Log level passed to MOQ components. |
 
 `*` Required when `endpoint` is not provided.
+
+Drafts 18 and 22 are request-stream drafts. On those drafts the publisher sets `firstObject` when it opens a video, audio, catalog, or timeline subgroup. Drafts 14 and 16 omit that flag. Draft 23 is present in the installed transport as an untested opt-in. The examples do not offer it.
+
+This publisher keeps no FETCH history. Every incoming FETCH, whether the track is known or not, is rejected with that draft's `NOT_SUPPORTED` and the reason `FETCH is not supported`. The rejection does not clear a subscription or stop object sends.
 
 ### Authorization
 
@@ -16376,6 +16496,17 @@ authorization: {
 - Video and audio encoders are registered before the namespace is announced. A catalog subscribe is held until that registration finishes, so the published catalog includes every rung and audio track.
 - Additional non-ladder video tracks already present on the input stream (for example screenshare) are preserved after the ladder tracks.
 - Requires Chromium insertable-streams APIs (`MediaStreamTrackProcessor` / `MediaStreamTrackGenerator`).
+
+### Timeline tracks
+
+- `timelines.enabled` defaults to `true`.
+- When enabled, the catalog includes:
+  - `timeline` (`packaging: 'mediatimeline'`, `mimeType: 'application/json'`)
+  - `video-sap-timeline` (`packaging: 'eventtimeline'`, `eventType: 'urn:mpeg:dash:sap:2011'`)
+- Timeline dependencies are wired to primary video (`video-0`) and available audio tracks.
+- `timeline` objects are full index snapshots. `video-sap-timeline` publishes one SAP record per primary-video keyframe group.
+- Set `timelines: { enabled: false }` to suppress both catalog tracks and timeline publication.
+- By default each audio chunk is its own group, so `timeline` Group IDs (taken from `video-0`) do not address audio. Set `timelines: { alignAudioGroups: true }` to publish audio as consecutive objects in the current `video-0` group, on one subgroup per group. A timeline location then addresses every track it depends on. Audio chunks captured before the first video keyframe are dropped. With no video track, audio keeps one group per chunk.
 
 ### Managed MessageChannel notes
 
@@ -16427,7 +16558,7 @@ publisher.off('*', onPublisherEvent)
 | `RELAY_MESSAGE` | `MOQ.Relay.Message` | Relay control message received. |
 | `RELAY_ERROR` | `MOQ.Relay.Error` | Relay/session error reported. |
 | `RELAY_CLOSE` | `MOQ.Relay.Close` | Relay/session closed. |
-| `ENCODER_ERROR` | `MOQ.Encoder.Error` | Encoder or capture pipeline error. Payload includes `encoder` (`media` / `video` / `audio` / `catalog`), `error` (message), and `terminal` (`true` when publish setup cannot continue). Missing `MediaStreamTrackProcessor` emits `{ encoder: 'media', code: 'MEDIA_STREAM_TRACK_PROCESSOR_UNAVAILABLE', feature: 'MediaStreamTrackProcessor', terminal: true }` and then `PUBLISH_FAIL`. |
+| `ENCODER_ERROR` | `MOQ.Encoder.Error` | Encoder or capture pipeline error. Payload includes `encoder` (`media` / `video` / `audio` / `catalog` / `timeline`), `error` (message), and `terminal` (`true` when publish setup cannot continue). Missing `MediaStreamTrackProcessor` emits `{ encoder: 'media', code: 'MEDIA_STREAM_TRACK_PROCESSOR_UNAVAILABLE', feature: 'MediaStreamTrackProcessor', terminal: true }` and then `PUBLISH_FAIL`. |
 | `SEND_STATS` | `MOQ.Send.Stats` | Per-track send counters after a media object is published. Payload includes `trackName`, `role`, role-specific counters (`videoFrames`/`keyframeCount` or `audioChunks`), send-timing fields (see **Send timing diagnostics** below), a `tracks` snapshot keyed by track name with the same per-track fields, and capture-pin fields (see **Capture timestamp pins** below). |
 | `TIMESTAMP_PINNED` | `MOQ.Timestamp.Pinned` | Fired once when both audio and video capture clocks have been pinned and the video warm-up has finished. Same pin-field shape as `SEND_STATS`. |
 | `TIMESTAMP_REPINNED` | `MOQ.Timestamp.Repinned` | A capture offset was corrected by ≥100ms after objects of that kind were already sent. Payload adds `track` (`'audio'` / `'video'`) and `correctionMs` to the pin fields. For video, the SDK forces a keyframe so the corrected timeline starts on a new group. |
@@ -16645,13 +16776,14 @@ The `init()` call accepts `MOQSubscriberConfigType`.
 | `host` | [x]* | `undefined` | Relay host when `endpoint` is omitted. |
 | `streamName` | [x]* | `undefined` | Stream name used for namespace derivation. |
 | `namespace` | [-] | `app/streamName` | Namespace to subscribe from. |
+| `catalogTrackName` | [-] | player `catalog` | Track the player subscribes as the catalog. Omit the field to leave that player default. |
 | `protocol` | [x] | `https` | Relay protocol (`ws`, `wss`, `http`, `https`). |
 | `port` | [x] | `4433` | Relay port. |
 | `app` | [x] | `live` | App scope for namespace fallback. |
 | `mediaElementId` | [-] | `red5pro-subscriber` | Target render element id. |
 | `canvasElementId` | [-] | `undefined` | Optional canvas element id used by LOC rendering path. |
 | `videoAudioElementId` | [-] | `undefined` | Optional media element id used by alternate paths. |
-| `draftVersion` | [-] | auto | MoQ transport draft version. |
+| `draftVersion` | [-] | auto | MoQ transport draft. Omit to negotiate. The client speaks `14`, `16`, `18`, and `22`. |
 | `certKey` | [-] | `undefined` | Certificate hash input for WebTransport setup. |
 | `authorization` | [-] | `undefined` | Optional CAT credentials attached to the MoQT connection. See [Authorization](#authorization). |
 | `lateFrameThreshold` | [-] | `100` | Late frame threshold in ms for playback adaptation. |
@@ -16674,6 +16806,10 @@ The `init()` call accepts `MOQSubscriberConfigType`.
 | `messageChannel` | [-] | `{ enabled: false, mode: 'shared' }` | Optional internally managed `MOQMessageChannel`. `mode: 'shared'` reuses subscriber/player `MoqtConnection`; `mode: 'sidecar'` creates a separate MoQT session for messaging. |
 
 `*` Required when `endpoint` is not provided.
+
+`catalogTrackName` is copied onto `MoqtPlayer` only when `subscribe()` is given a name. `prefetchCatalog` still requests the HTTP catalog for the namespace. That request does not send `catalogTrackName` or the CAT token.
+
+Drafts 18 and 22 are request-stream drafts. A publisher sets `firstObject` on media subgroups for both. Drafts 14 and 16 omit that flag. Draft 23 is present in the installed transport as an untested opt-in. The examples do not offer it. A chosen `draftVersion` is passed through to the player.
 
 ### Tune-in selection
 
@@ -16825,6 +16961,10 @@ subscriber.off('*', onSubscriberEvent)
 | `TRACK_SUBSCRIBE_FAILED` | `MOQ.Track.Subscribe.Failed` | Track subscription failed. |
 | `TRACK_UNSUBSCRIBE` | `MOQ.Track.Unsubscribe` | Track unsubscribed. |
 | `FIRST_FRAME` | `MOQ.FirstFrame` | First frame rendered. |
+| `SAP_EVENT` | `MOQ.SAP.Event` | SAP timeline update from a CMSF SAP `eventtimeline` track (for example `video-sap-timeline`). Payload includes `type`, `entries`, and `trackName`. |
+| `EVENT_TIMELINE` | `MOQ.Event.Timeline` | Generic (non-SAP) `eventtimeline` object. Payload includes `type`, `eventType`, `records`, and `trackName`. |
+| `TIMELINE_LOADED` | `MOQ.Timeline.Loaded` | First parsed `mediatimeline` payload (catalog track `timeline`). Payload includes `trackName`, `entryCount`, `duration`, and `seekable`. |
+| `TIMELINE_UPDATED` | `MOQ.Timeline.Updated` | Subsequent `mediatimeline` snapshots as the live index grows. Same payload shape as `TIMELINE_LOADED`. |
 | `STATS_REPORT` | `MOQ.Stats.Report` | Stats report emitted when enabled. |
 | `AUDIO_BLOCKED` | `MOQ.Audio.Blocked` | Browser blocked audio output pending user gesture. |
 | `AUDIO_UNBLOCKED` | `MOQ.Audio.Unblocked` | Audio output resumed after user gesture. |
@@ -16883,7 +17023,13 @@ await subscriber.selectVideoTrack({ name: 'video-1', namespace: ['live/cam'] })
 await subscriber.selectVideoTrack('video-1', true) // resume automatic quality
 await subscriber.selectPresentation({ renderGroup: 1, videoAltGroup: 2 })
 await subscriber.selectAudioTrack('audio-1')
+await subscriber.seek(30000) // media time in ms, from the `timeline` track
+await subscriber.seekToLive()
 ```
+
+`seek(timeMs)` and `seekToLive()` need a `timeline` (`mediatimeline`) track in the catalog. Check `seekable` on `MOQ.Timeline.Loaded` / `MOQ.Timeline.Updated`. Both resolve when the player accepts the request, before media from the new position has played.
+
+`seekToLive()` seeks to the timeline's current `duration`, the media time of the newest indexed keyframe. The `timeline` subscription keeps updating while you are seeked into the past, so this is always the latest known position. Playback lands on that keyframe group and then continues into live delivery, so it trails the live edge by up to one publisher keyframe interval. It resolves without seeking when there is no player or the timeline is not seekable, and passes player seek errors through.
 
 `selectVideoTrack` switches rendition inside the view already playing. It does not change program or view. A track in another alternate group is rejected by the player, and that error is returned as-is.
 

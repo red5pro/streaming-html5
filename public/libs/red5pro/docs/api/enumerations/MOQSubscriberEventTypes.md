@@ -1,4 +1,4 @@
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -146,6 +146,18 @@
 
 ***
 
+### SEEKED
+
+> **SEEKED**: `"MOQ.Seek.Seeked"`
+
+***
+
+### SEEKING
+
+> **SEEKING**: `"MOQ.Seek.Seeking"`
+
+***
+
 ### SELECTION\_CHANGED
 
 > **SELECTION\_CHANGED**: `"MOQ.Selection.Changed"`
@@ -240,6 +252,18 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ***
 
+### TIMELINE\_LOADED
+
+> **TIMELINE\_LOADED**: `"MOQ.Timeline.Loaded"`
+
+***
+
+### TIMELINE\_UPDATED
+
+> **TIMELINE\_UPDATED**: `"MOQ.Timeline.Updated"`
+
+***
+
 ### TRACK\_ENDED
 
 > **TRACK\_ENDED**: `"MOQ.Track.Ended"`
@@ -261,3 +285,9 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 ### TRACK\_UNSUBSCRIBE
 
 > **TRACK\_UNSUBSCRIBE**: `"MOQ.Track.Unsubscribe"`
+
+***
+
+### UNSTALL
+
+> **UNSTALL**: `"MOQ.Unstall"`

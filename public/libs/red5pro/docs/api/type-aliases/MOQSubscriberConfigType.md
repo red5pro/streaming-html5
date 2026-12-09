@@ -1,4 +1,4 @@
-[**Red5 Web SDK v17.0.0-beta.2**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
 
 ***
 
@@ -46,6 +46,15 @@ Omitted: catalog order.
 ### catalogBootstrap?
 
 > `optional` **catalogBootstrap?**: `MOQCatalogBootstrap`
+
+***
+
+### catalogTrackName?
+
+> `optional` **catalogTrackName?**: `string`
+
+Track the player subscribes as the catalog.
+Omitted: the player default, `catalog`.
 
 ***
 
