@@ -73,3 +73,61 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   background: #000;
   margin-bottom: 0.75rem;
 }
+
+.publish-resiliency-section {
+  margin-bottom: 0.75rem;
+}
+
+.subscribe-stream-section {
+  margin-bottom: 0.75rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg-secondary);
+}
+
+.subscribe-stream-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.subscribe-stream-field__label {
+  font-size: var(--field-label-size);
+  font-weight: 500;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.subscribe-stream-field__row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.subscribe-stream-field__app {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: var(--control-font);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.subscribe-stream-field__input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: var(--control-height);
+  padding: 0.45rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: var(--control-font);
+}
+
+.subscribe-stream-field__input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}

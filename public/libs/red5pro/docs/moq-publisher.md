@@ -27,6 +27,8 @@ When you want to publish media over Media over QUIC (MoQ), the SDK provides `MOQ
 
 # Usage
 
+On a script-tag page, load either the full SDK (`red5-web-sdk.min.js`) or the MOQ build (`red5-web-sdk-moq.min.js`). Both attach `window.red5websdk`. From npm, `import { MOQPublisher } from 'red5-web-sdk'` or `'red5-web-sdk/moq'`.
+
 There are two options to start a `MOQPublisher`:
 
 1. Construct with a MOQ URL (auto init and publish).
@@ -35,7 +37,7 @@ There are two options to start a `MOQPublisher`:
 ## Using init() and publish()
 
 ```js
-const { MOQPublisher, PublisherEventTypes, MOQPublisherEventTypes } = red5prosdk
+const { MOQPublisher, PublisherEventTypes, MOQPublisherEventTypes } = red5websdk
 
 const publisher = new MOQPublisher()
 publisher.on('*', event => {
@@ -87,6 +89,8 @@ await publisher.unpublish()
 
 `unpublish()` retires the current publish generation immediately and aborts any in-flight WebTransport handshake / `connect()`, so Stop does not wait for a hung relay connection. The in-flight `publish()` promise rejects without a `Publish.Fail` event; teardown still emits `Unpublish.Success`.
 
+Each accepted catalog, video, and audio subscription reports the largest object handed to the relay. A subscriber `REQUEST_UPDATE` reads that location. The head stays empty until the first object for that request. A replacement subscription starts empty, including while an older subgroup open is still in flight. `unpublish()` stops reporting heads for the retired session.
+
 ## Constructing with URL
 
 Passing a URL to the constructor triggers internal init + publish automatically.
@@ -114,7 +118,7 @@ The `init()` call accepts `MOQPublisherConfigType`.
 | `port` | [x] | `4433` | Relay port. |
 | `app` | [x] | `live` | App scope used in namespace fallback. |
 | `namespace` | [-] | `app/streamName` | MOQ namespace to publish. |
-| `draftVersion` | [-] | auto | MoQ transport draft version. |
+| `draftVersion` | [-] | auto | MoQ transport draft. Omit to negotiate. The client speaks `14`, `16`, `18`, and `22`. |
 | `certKey` | [-] | `undefined` | Certificate hash input for WebTransport setup. |
 | `authorization` | [-] | `undefined` | Optional CAT credentials attached to the MoQT connection. See [Authorization](#authorization). |
 | `keyFramerate` | [-] | `2000` | Keyframe interval in milliseconds. |
@@ -123,17 +127,23 @@ The `init()` call accepts `MOQPublisherConfigType`.
 | `onGetUserMedia` | [-] | `undefined` | Optional override to provide your own media stream acquisition. |
 | `videoEncoding` | [-] | `H264` | Preferred video codec (`PublishVideoEncoder`: `H264_BASELINE`, `H264_HIGH`, `H264`, `H265`, `AV1`). The publisher probes `VideoEncoder.isConfigSupported` at the track resolution and frame rate, then falls back (Baseline ↔ High, then H.264 if HEVC/AV1 is requested). AVC level is raised automatically (e.g. 4.0 for 1080p30, 4.2 for 1080p60). If nothing is supported, `ENCODER_ERROR` fires with `terminal: true` and publish fails. |
 | `audioEncoding` | [-] | `OPUS` | Audio codec (`PublishAudioEncoder`). |
+| `locVersion` | [-] | `4` | LOC packaging draft to emit on media objects (`1`, `4`, or `5`). Version `5` adds the LOC Codec String on every video and audio object, using that track's catalog codec. Versions `1` and `4` omit it. Simulcast rungs each carry their own codec string. |
 | `mediaElementId` | [-] | `red5pro-publisher` | Preview element id for local media display. |
 | `clearMediaOnUnpublish` | [-] | `true` | Stop preview stream tracks on unpublish. |
 | `maxVideoQueue` | [-] | `120` | Max queued encoded video chunks per track before shed policy. |
 | `maxAudioQueue` | [-] | `240` | Max queued encoded audio chunks per track before shed policy. |
 | `simulcast` | [-] | `{ enabled: false, rungs: 3 }` | Optional simulcast ladder. When `enabled`, `rungs` is either a count (`1..3`) or an explicit `SimulcastVariant[]`. Source/captured video is always the top rung; lower rungs are generated (auto: ½ resolution/bitrate each step, and ½ fps when top FPS ≥ 60). |
+| `timelines` | [-] | `{ enabled: true, alignAudioGroups: false }` | Optional timeline-track publishing controls. When enabled and at least one video track exists, publisher advertises `timeline` (`mediatimeline`) and `video-sap-timeline` (`eventtimeline`) catalog tracks and emits timeline objects from primary video keyframes. |
 | `messageChannel` | [-] | `{ enabled: false, mode: 'shared' }` | Optional internally managed `MOQMessageChannel`. `mode: 'shared'` reuses publisher's `MoqtConnection`; `mode: 'sidecar'` creates a separate MoQT session for messaging. |
 | `stats` | [-] | `undefined` | Optional stats monitor configuration. |
 | `connectionParams` | [-] | `undefined` | Additional params used for stats metadata and endpoint context. |
 | `moqLogLevel` | [-] | `none` | Log level passed to MOQ components. |
 
 `*` Required when `endpoint` is not provided.
+
+Drafts 18 and 22 are request-stream drafts. On those drafts the publisher sets `firstObject` when it opens a video, audio, catalog, or timeline subgroup. Drafts 14 and 16 omit that flag. Draft 23 is present in the installed transport as an untested opt-in. The examples do not offer it.
+
+This publisher keeps no FETCH history. Every incoming FETCH, whether the track is known or not, is rejected with that draft's `NOT_SUPPORTED` and the reason `FETCH is not supported`. The rejection does not clear a subscription or stop object sends.
 
 ### Authorization
 
@@ -166,6 +176,17 @@ authorization: {
 - Video and audio encoders are registered before the namespace is announced. A catalog subscribe is held until that registration finishes, so the published catalog includes every rung and audio track.
 - Additional non-ladder video tracks already present on the input stream (for example screenshare) are preserved after the ladder tracks.
 - Requires Chromium insertable-streams APIs (`MediaStreamTrackProcessor` / `MediaStreamTrackGenerator`).
+
+### Timeline tracks
+
+- `timelines.enabled` defaults to `true`.
+- When enabled, the catalog includes:
+  - `timeline` (`packaging: 'mediatimeline'`, `mimeType: 'application/json'`)
+  - `video-sap-timeline` (`packaging: 'eventtimeline'`, `eventType: 'urn:mpeg:dash:sap:2011'`)
+- Timeline dependencies are wired to primary video (`video-0`) and available audio tracks.
+- `timeline` objects are full index snapshots. `video-sap-timeline` publishes one SAP record per primary-video keyframe group.
+- Set `timelines: { enabled: false }` to suppress both catalog tracks and timeline publication.
+- By default each audio chunk is its own group, so `timeline` Group IDs (taken from `video-0`) do not address audio. Set `timelines: { alignAudioGroups: true }` to publish audio as consecutive objects in the current `video-0` group, on one subgroup per group. A timeline location then addresses every track it depends on. Audio chunks captured before the first video keyframe are dropped. With no video track, audio keeps one group per chunk.
 
 ### Managed MessageChannel notes
 
@@ -217,7 +238,7 @@ publisher.off('*', onPublisherEvent)
 | `RELAY_MESSAGE` | `MOQ.Relay.Message` | Relay control message received. |
 | `RELAY_ERROR` | `MOQ.Relay.Error` | Relay/session error reported. |
 | `RELAY_CLOSE` | `MOQ.Relay.Close` | Relay/session closed. |
-| `ENCODER_ERROR` | `MOQ.Encoder.Error` | Encoder or capture pipeline error. Payload includes `encoder` (`media` / `video` / `audio` / `catalog`), `error` (message), and `terminal` (`true` when publish setup cannot continue). Missing `MediaStreamTrackProcessor` emits `{ encoder: 'media', code: 'MEDIA_STREAM_TRACK_PROCESSOR_UNAVAILABLE', feature: 'MediaStreamTrackProcessor', terminal: true }` and then `PUBLISH_FAIL`. |
+| `ENCODER_ERROR` | `MOQ.Encoder.Error` | Encoder or capture pipeline error. Payload includes `encoder` (`media` / `video` / `audio` / `catalog` / `timeline`), `error` (message), and `terminal` (`true` when publish setup cannot continue). Missing `MediaStreamTrackProcessor` emits `{ encoder: 'media', code: 'MEDIA_STREAM_TRACK_PROCESSOR_UNAVAILABLE', feature: 'MediaStreamTrackProcessor', terminal: true }` and then `PUBLISH_FAIL`. |
 | `SEND_STATS` | `MOQ.Send.Stats` | Per-track send counters after a media object is published. Payload includes `trackName`, `role`, role-specific counters (`videoFrames`/`keyframeCount` or `audioChunks`), send-timing fields (see **Send timing diagnostics** below), a `tracks` snapshot keyed by track name with the same per-track fields, and capture-pin fields (see **Capture timestamp pins** below). |
 | `TIMESTAMP_PINNED` | `MOQ.Timestamp.Pinned` | Fired once when both audio and video capture clocks have been pinned and the video warm-up has finished. Same pin-field shape as `SEND_STATS`. |
 | `TIMESTAMP_REPINNED` | `MOQ.Timestamp.Repinned` | A capture offset was corrected by ≥100ms after objects of that kind were already sent. Payload adds `track` (`'audio'` / `'video'`) and `correctionMs` to the pin fields. For video, the SDK forces a keyframe so the corrected timeline starts on a new group. |
@@ -312,12 +333,29 @@ publisher.on(MOQPublisherEventTypes.SEND_STATS, event => {
 
 # Statistics
 
-`MOQPublisher` supports the same stats pattern as other SDK clients:
+`MOQPublisher` supports the same stats pattern as other SDK clients. The default endpoint is `EVENT_TRANSPORT` (`MOQ.Stats.Report`). To send the same `STATS_REPORT` JSON over the managed MoQ message channel, set `endpoint` to `DATA_CHANNEL` and enable `messageChannel`:
+
+```js
+const { StatsEndpointType } = red5websdk
+
+await publisher.init({
+  endpoint: 'https://relay.example.com:4433',
+  namespace: 'live/mystream',
+  messageChannel: { enabled: true },
+  stats: {
+    interval: 5000,
+    endpoint: StatsEndpointType.DATA_CHANNEL
+  }
+})
+```
 
 ```js
 publisher.monitorStats({
-  interval: 5000
+  interval: 5000,
+  endpoint: StatsEndpointType.EVENT_TRANSPORT
 })
 ```
+
+If `DATA_CHANNEL` is requested but `messageChannel.enabled` is not set, the SDK warns once and emits `STATS_REPORT` instead. Reports that arrive before the channel is open are queued until `MOQ.MessageChannel.Open`.
 
 You can also provide `stats` directly in `init()` options to start monitoring automatically once publishing starts.
