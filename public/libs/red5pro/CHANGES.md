@@ -9,6 +9,11 @@
 - feat: Bundle files `red5-web-sdk.min.js` / `red5-web-sdk.esm.min.js` (replacing `red5pro-sdk*.js`).
 - feat: Focused CDN/npm builds `red5-web-sdk-webrtc` and `red5-web-sdk-moq` (same `red5websdk` global). Import `red5-web-sdk/webrtc` or `red5-web-sdk/moq`. Load one script per page.
 - Default `mediaElementId` values, `red5pro-media.css`, and event strings are unchanged.
+- fix: Stats reports no longer store an identifier on the device. `fingerprint` is kept in memory for the page load only, and the `red5_fingerprint` entry left in `localStorage` by earlier versions is removed. Sessions can no longer be linked across page loads by `fingerprint`.
+- fix: Stats reports leave out `additionalHeaders`, credential-like `connectionParams` entries (`password`, `token`, `secret` and similar) and TURN credentials.
+- fix: A statistics endpoint signaled by the server only replaces the default `data-channel` endpoint. An endpoint set by the developer (a URL, `dev/null`, `event-transport` or `null`) is kept.
+- fix: WHIP/WHEP signaling and HLS URLs encode `connectionParams` keys and values, the server-signaled `host` and the WHEP `requestId`, so a value containing `&`, `=`, `#` or `+` can no longer add or change other query parameters. Values already percent-encoded are sent unchanged. A raw `+` is now sent as `%2B`, so the server receives `+`, not a space.
+- fix: WHIP/WHEP clients ignore a `Location` header that uses `http` when the endpoint uses `https`, and use the resource URL derived from the endpoint instead, so trickle, answer and teardown requests are not sent unencrypted.
 - playa: 0.7.0
 - fix: MOQ publisher rejects every incoming FETCH with that draft's `NOT_SUPPORTED` and `FETCH is not supported`, and leaves subscriptions running (Todd Anderson).
 - fix: MOQ publisher sets `firstObject` on video and audio subgroups for request-stream drafts 18 and 22 (Todd Anderson).

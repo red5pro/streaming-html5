@@ -395,3 +395,5 @@ subscriber.monitorStats({
 If `DATA_CHANNEL` is requested but `messageChannel.enabled` is not set, the SDK warns once and emits `STATS_REPORT` instead. Reports that arrive before the channel is open are queued until `MOQ.MessageChannel.Open`.
 
 You can also provide `stats` in `init()` options to start monitoring automatically after subscription starts.
+
+Each report includes a `fingerprint` that is kept in memory only and changes on every page load (nothing is stored on the device), browser details, and the client's `connectionParams` with credential-like entries removed (names containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`). `additionalHeaders` are not included in the report.
