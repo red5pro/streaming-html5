@@ -14,6 +14,8 @@ It is a foundational bridge example for developers learning how the two client r
 - publisher and subscriber lifecycle controls in parallel
 - publish-side explicit stream setup with `initWithStream(...)`
 - subscribe-side setup with `init(...)` and playback binding
+- publisher reconnect on connection loss via the `reconnect` init configuration (Publish Resiliency group)
+- subscriber reconnect on connection loss (e.g. a network switch) via the `renegotiationPolicy` init configuration (Subscribe Resiliency group)
 - handling key events and endpoint updates for both clients
 
 ## Architecture at a Glance

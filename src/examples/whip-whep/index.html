@@ -115,6 +115,46 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. -->
           </div>
           <r5-subscriber-stats id="subscriber-stats"></r5-subscriber-stats>
           <video id="subscriber-video" autoplay playsinline muted controls></video>
+          <section class="publish-resiliency-section">
+            <h3 class="publish-resiliency-section__title">Subscribe Resiliency</h3>
+            <form id="subscribe-resiliency-form" class="publish-resiliency-form">
+              <label class="publish-resiliency-form__checkbox-field">
+                <input
+                  id="subscribe-reconnect-enabled-input"
+                  class="publish-resiliency-form__checkbox"
+                  type="checkbox"
+                />
+                <span class="publish-resiliency-form__checkbox-label">Enable Reconnect</span>
+              </label>
+
+              <div class="publish-resiliency-form__grid">
+                <label class="publish-resiliency-form__field">
+                  <span class="publish-resiliency-form__label">Policy</span>
+                  <select id="subscribe-reconnect-policy-select" class="publish-resiliency-form__select">
+                    <option value="regression">Regression</option>
+                    <option value="timeout" selected>Timeout</option>
+                    <option value="disconnect">Disconnect</option>
+                    <option value="excessive-rtt">Excessive RTT</option>
+                  </select>
+                </label>
+
+                <label class="publish-resiliency-form__field">
+                  <span class="publish-resiliency-form__label">ICE Timeout Interval (ms)</span>
+                  <select
+                    id="subscribe-reconnect-ice-timeout-select"
+                    class="publish-resiliency-form__select"
+                  >
+                    <option value="1000">1000</option>
+                    <option value="2000">2000</option>
+                    <option value="3000">3000</option>
+                    <option value="4000">4000</option>
+                    <option value="5000" selected>5000</option>
+                    <option value="10000">10000</option>
+                  </select>
+                </label>
+              </div>
+            </form>
+          </section>
           <section class="subscribe-stream-section">
             <label class="subscribe-stream-field" for="subscribe-stream-name-input">
               <span class="subscribe-stream-field__label">Stream Name</span>

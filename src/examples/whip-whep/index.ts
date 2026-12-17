@@ -49,6 +49,13 @@ import {
   setPublishResiliencyFormEnabled,
   type PublishResiliencyFormElements,
 } from '@/lib/publish-resiliency'
+import {
+  formatSubscribeReconnectConfig,
+  readSubscribeReconnectConfig,
+  setSubscribeResiliencyFormEnabled,
+  toRenegotiationPolicy,
+  type SubscribeResiliencyFormElements,
+} from '@/lib/subscribe-resiliency'
 import { wireExampleLog } from '@/lib/example-log'
 import { setLivePillVisible } from '@/lib/live-pill'
 
@@ -85,6 +92,15 @@ const resiliencyForm: PublishResiliencyFormElements = {
   maximumReconnectAttemptsInput: document.getElementById(
     'reconnect-max-attempts-input'
   ) as HTMLInputElement,
+}
+const subscribeResiliencyForm: SubscribeResiliencyFormElements = {
+  enabledInput: document.getElementById('subscribe-reconnect-enabled-input') as HTMLInputElement,
+  policyTypeSelect: document.getElementById(
+    'subscribe-reconnect-policy-select'
+  ) as HTMLSelectElement,
+  iceTimeoutIntervalSelect: document.getElementById(
+    'subscribe-reconnect-ice-timeout-select'
+  ) as HTMLSelectElement,
 }
 const { log } = wireExampleLog()
 
@@ -135,6 +151,11 @@ function setPublishConfigEnabled(enabled: boolean): void {
   setPublishResiliencyFormEnabled(resiliencyForm, enabled)
 }
 
+function setSubscribeConfigEnabled(enabled: boolean): void {
+  subscribeStreamNameInput.disabled = !enabled
+  setSubscribeResiliencyFormEnabled(subscribeResiliencyForm, enabled)
+}
+
 const publisherFailureEvents = ['Publish.Fail', 'Connect.Failure', 'Publish.InvalidName']
 const reconnectEvents = ['Reconnect.Start', 'Reconnect.Failure', 'Reconnect.Success']
 function onPublisherEvent(event: any): void {
@@ -181,20 +202,55 @@ function onPublisherEvent(event: any): void {
 
 const subscriberFailureEvents = ['Subscribe.Fail', 'Connect.Failure', 'Subscribe.InvalidName']
 const subscriberStopEvents = ['Subscribe.Stop', 'Subscribe.Play.Unpublish']
+const subscriberReconnectEvents = ['Reconnect.Start', 'Reconnect.Failure']
+let subscriberReconnecting = false
 function onSubscriberEvent(event: Red5ProEvent): void {
   const { type, data } = event
   if (type === 'Subscribe.Metadata') {
     subscriberStatsEl.applySubscribeMetadata(data)
     return
   }
+  if (subscriberReconnectEvents.includes(type)) {
+    const level = type === 'Reconnect.Failure' ? 'error' : 'success'
+    log(`[WHEP] ${type}`, level)
+    if (type === 'Reconnect.Start') {
+      subscriberReconnecting = true
+      setSubscriberStatus('Reconnecting...', 'connecting')
+    } else if (type === 'Reconnect.Failure') {
+      subscriberReconnecting = false
+      setSubscriberStatus('Reconnect Failed', 'error')
+    }
+    return
+  }
   if (type === 'Subscribe.Start') {
+    if (subscriber === null) {
+      // A reconnect that raced a user stop left a stale subscription behind; tear it down.
+      const staleSubscriber = event.subscriber as WHEPClient | undefined
+      if (staleSubscriber) {
+        log('[WHEP] Stopping stale subscription from a reconnect that raced a user stop', 'error')
+        void Promise.resolve(staleSubscriber.unsubscribe()).catch(() => {})
+      }
+      return
+    }
+    if (subscriberReconnecting) {
+      subscriberReconnecting = false
+      setSubscriberStatus('Subscribed (Reconnected)', 'connected')
+    } else {
+      setSubscriberStatus('Subscribed', 'connected')
+    }
+    const peerConnection = subscriber.getPeerConnection()
+    if (peerConnection) {
+      subscriberStatsEl.setPeerConnection(peerConnection)
+      subscriberStatsEl.start()
+    }
     subscriberStatsEl.startSubscriptionLength()
-    setSubscriberStatus('Subscribed', 'connected')
   } else if (subscriberFailureEvents.includes(type)) {
     setSubscriberStatus('Subscribe Error', 'error')
   } else if (subscriberStopEvents.includes(type)) {
-    setSubscriberStatus('Subscriber Idle', 'idle')
     subscriberStatsEl.stop()
+    if (!subscriberReconnecting) {
+      setSubscriberStatus('Subscriber Idle', 'idle')
+    }
   } else if (type === 'WebRTC.Endpoint.Changed') {
     const endpoint = event.data?.endpoint as string | undefined
     if (!endpoint) return
@@ -304,7 +360,7 @@ async function startSubscribe(): Promise<void> {
     return
   }
   subscribeBtn.disabled = true
-  subscribeStreamNameInput.disabled = true
+  setSubscribeConfigEnabled(false)
   setSubscriberStatus('Connecting...', 'connecting')
 
   try {
@@ -312,15 +368,19 @@ async function startSubscribe(): Promise<void> {
     const connectionParams = resolveConnectionParamsFromSettings(settings)
     const stats = resolveStatisticsConfigurationFromSettings(settings)
     const rtcConfiguration = resolveRtcConfigurationFromSettings(settings)
+    const reconnect = readSubscribeReconnectConfig(subscribeResiliencyForm)
     subscriber = new sdk.WHEPClient()
     subscriber.on('*', (event) => {
       const { type } = event
       if (type === 'Subscribe.Time.Update') {
         return
       }
-      log(`[WHEP] ${event.type}`)
+      if (!subscriberReconnectEvents.includes(type)) {
+        log(`[WHEP] ${event.type}`)
+      }
       onSubscriberEvent(event)
     })
+    log(`Subscribe resiliency: ${formatSubscribeReconnectConfig(reconnect)}`)
     await subscriber.init({
       endpoint,
       streamName,
@@ -328,6 +388,7 @@ async function startSubscribe(): Promise<void> {
       connectionParams,
       stats: stats ?? undefined,
       rtcConfiguration,
+      renegotiationPolicy: toRenegotiationPolicy(reconnect),
     })
     await subscriber.subscribe()
     const peerConnection = subscriber.getPeerConnection()
@@ -341,9 +402,18 @@ async function startSubscribe(): Promise<void> {
     // @ts-expect-error - global variable for debugging
     window.r5subscriber = subscriber
   } catch (error) {
+    if (subscriber) {
+      try {
+        // With a renegotiation policy enabled, a lingering stats monitor could
+        // otherwise resubscribe on its own after a failed first attempt.
+        await subscriber.unsubscribe()
+      } catch {
+        // Ignore teardown failures; the client is discarded either way.
+      }
+    }
     setSubscriberStatus('Subscribe Error', 'error')
     subscribeBtn.disabled = false
-    subscribeStreamNameInput.disabled = false
+    setSubscribeConfigEnabled(true)
     subscriber = null
     log(`Subscribe failed: ${String(error)}`, 'error')
   }
@@ -358,11 +428,12 @@ async function stopSubscribe(): Promise<void> {
   } catch (error) {
     log(`Unsubscribe failed: ${String(error)}`, 'error')
   } finally {
+    subscriberReconnecting = false
     subscriberStatsEl.stop()
     subscriberStatsEl.setPeerConnection(null)
     subscriber = null
     subscribeBtn.disabled = false
-    subscribeStreamNameInput.disabled = false
+    setSubscribeConfigEnabled(true)
     setSubscriberStatus('Subscriber Idle', 'idle')
     // @ts-expect-error - global variable for debugging
     delete window.r5subscriber

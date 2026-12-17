@@ -155,7 +155,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
   }
 }
 
-/* Publish resiliency (reconnect) settings group */
+/* Publish/subscribe resiliency (reconnect) settings group */
 .publish-resiliency-section {
   padding: 0.75rem;
   border: 1px solid var(--border);
