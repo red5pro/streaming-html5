@@ -49,6 +49,10 @@ import {
   setPublishResiliencyFormEnabled,
   type PublishResiliencyFormElements,
 } from '@/lib/publish-resiliency'
+import {
+  SubscriberReconnectController,
+  isSubscriberReconnectEvent,
+} from '@/lib/subscriber-reconnect'
 import { wireExampleLog } from '@/lib/example-log'
 import { setLivePillVisible } from '@/lib/live-pill'
 
@@ -181,12 +185,58 @@ function onPublisherEvent(event: any): void {
 
 const subscriberFailureEvents = ['Subscribe.Fail', 'Connect.Failure', 'Subscribe.InvalidName']
 const subscriberStopEvents = ['Subscribe.Stop', 'Subscribe.Play.Unpublish']
+
+const reconnectController = new SubscriberReconnectController({
+  reconnect: async (): Promise<boolean> => {
+    setSubscriberStatus('Reconnecting...', 'connecting')
+    await stopSubscribe()
+    const ok = await startSubscribe()
+    if (ok) {
+      setSubscriberStatus('Subscribed', 'connected')
+      subscribeBtn.disabled = true
+      unsubscribeBtn.disabled = false
+    }
+    return ok
+  },
+  onScheduled: (reason, delayMs) => {
+    setSubscriberStatus(`Reconnect scheduled (${delayMs / 1000}s)`, 'connecting')
+    log(`[WHIP] Reconnect scheduled in ${delayMs / 1000}s (${reason})`)
+  },
+  onAttempt: (attempt, reason) => {
+    log(`[WHIP] Reconnect attempt ${attempt} (${reason})`)
+  },
+  onSuccess: (attempt) => {
+    log(`[WHIP] Reconnect succeeded after ${attempt} attempt(s)`, 'success')
+  },
+  onFailure: (attempt, error) => {
+    log(`[WHIP] Reconnect attempt ${attempt} failed: ${String(error)}`, 'error')
+  },
+})
+
 function onSubscriberEvent(event: Red5ProEvent): void {
   const { type, data } = event
   if (type === 'Subscribe.Metadata') {
     subscriberStatsEl.applySubscribeMetadata(data)
     return
   }
+
+  if (isSubscriberReconnectEvent(type, sdk.SubscriberEventTypes)) {
+    if (!reconnectController.isActive) return
+    setSubscriberStatus('Connection lost', 'error')
+    reconnectController.scheduleReconnect(type)
+    return
+  }
+
+  if (
+    type === sdk.SubscriberEventTypes.SUBSCRIBE_FAIL ||
+    type === sdk.SubscriberEventTypes.SUBSCRIBE_INVALID_NAME
+  ) {
+    if (!reconnectController.isActive) return
+    setSubscriberStatus('Subscribe Error', 'error')
+    reconnectController.scheduleReconnect(type)
+    return
+  }
+
   if (type === 'Subscribe.Start') {
     subscriberStatsEl.startSubscriptionLength()
     setSubscriberStatus('Subscribed', 'connected')
@@ -293,16 +343,19 @@ async function stopPublish(): Promise<void> {
   }
 }
 
-async function startSubscribe(): Promise<void> {
+async function startSubscribe(): Promise<boolean> {
   if (!settings.host) {
     log('Missing host. Open Settings and configure host first.', 'error')
-    return
+    return false
   }
   const streamName = getSubscribeStreamName()
   if (!streamName) {
     log('Missing subscriber stream name. Enter a stream name to subscribe to.', 'error')
-    return
+    return false
   }
+  if (reconnectController.isActive && subscriber) return true
+  reconnectController.markActive()
+
   subscribeBtn.disabled = true
   subscribeStreamNameInput.disabled = true
   setSubscriberStatus('Connecting...', 'connecting')
@@ -337,15 +390,19 @@ async function startSubscribe(): Promise<void> {
     }
     setSubscriberStatus('Subscribed', 'connected')
     unsubscribeBtn.disabled = false
+    reconnectController.notifyConnected()
     log(`Subscribed to ${streamName} from ${settings.host}`, 'success')
     // @ts-expect-error - global variable for debugging
     window.r5subscriber = subscriber
+    return true
   } catch (error) {
     setSubscriberStatus('Subscribe Error', 'error')
     subscribeBtn.disabled = false
     subscribeStreamNameInput.disabled = false
     subscriber = null
+    reconnectController.scheduleReconnect('init/subscribe failure')
     log(`Subscribe failed: ${String(error)}`, 'error')
+    return false
   }
 }
 
