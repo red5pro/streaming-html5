@@ -43,6 +43,16 @@ import {
   type Settings,
   isAutostartRequested,
 } from '@/settings'
+import {
+  formatReconnectConfig,
+  readReconnectConfig,
+  setPublishResiliencyFormEnabled,
+  type PublishResiliencyFormElements,
+} from '@/lib/publish-resiliency'
+import {
+  SubscriberReconnectController,
+  isSubscriberReconnectEvent,
+} from '@/lib/subscriber-reconnect'
 import { wireExampleLog } from '@/lib/example-log'
 import { setLivePillVisible } from '@/lib/live-pill'
 
@@ -67,6 +77,19 @@ const publisherStatsEl = document.getElementById('publisher-stats') as R5Publish
 const publishSettingsEl = document.getElementById('publish-settings') as R5PublishSettingsElement
 const subscriberStatsEl = document.getElementById('subscriber-stats') as R5SubscriberStatsElement
 const publishModeEl = document.getElementById('publish-mode') as R5PublishModeElement
+const subscribeAppLabelEl = document.getElementById('subscribe-app-label') as HTMLSpanElement
+const subscribeStreamNameInput = document.getElementById(
+  'subscribe-stream-name-input'
+) as HTMLInputElement
+const resiliencyForm: PublishResiliencyFormElements = {
+  enabledInput: document.getElementById('reconnect-enabled-input') as HTMLInputElement,
+  timeoutDelaySelect: document.getElementById(
+    'reconnect-timeout-delay-select'
+  ) as HTMLSelectElement,
+  maximumReconnectAttemptsInput: document.getElementById(
+    'reconnect-max-attempts-input'
+  ) as HTMLInputElement,
+}
 const { log } = wireExampleLog()
 
 function setPublisherStatus(
@@ -101,9 +124,43 @@ function ensureCoreSettings(s: Settings): boolean {
   return true
 }
 
+function syncSubscribeStreamField(): void {
+  subscribeAppLabelEl.textContent = `${settings.app}/`
+  subscribeStreamNameInput.value = settings.streamName
+}
+
+function getSubscribeStreamName(): string {
+  return subscribeStreamNameInput.value.trim()
+}
+
+function setPublishConfigEnabled(enabled: boolean): void {
+  publishSettingsEl.enabled = enabled
+  publishModeEl.enabled = enabled
+  setPublishResiliencyFormEnabled(resiliencyForm, enabled)
+}
+
 const publisherFailureEvents = ['Publish.Fail', 'Connect.Failure', 'Publish.InvalidName']
+const reconnectEvents = ['Reconnect.Start', 'Reconnect.Failure', 'Reconnect.Success']
 function onPublisherEvent(event: any): void {
   const { type } = event
+  if (reconnectEvents.includes(type)) {
+    const level = type === 'Reconnect.Failure' ? 'error' : 'success'
+    log(`[WHIP] ${type}`, level)
+    if (type === 'Reconnect.Success') {
+      setPublisherStatus('Publishing (Reconnected)', 'connected')
+      const peerConnection = publisher?.getPeerConnection()
+      if (peerConnection) {
+        publisherStatsEl.setPeerConnection(peerConnection)
+        publisherStatsEl.start()
+      }
+    } else if (type === 'Reconnect.Start') {
+      setPublisherStatus('Reconnecting...', 'connecting')
+    } else if (type === 'Reconnect.Failure') {
+      setPublisherStatus('Reconnect Failed', 'error')
+      setLivePillVisible(false)
+    }
+    return
+  }
   if (type === 'Publish.Start') {
     setPublisherStatus('Publishing', 'connected')
   } else if (type === 'Publish.Available') {
@@ -128,12 +185,58 @@ function onPublisherEvent(event: any): void {
 
 const subscriberFailureEvents = ['Subscribe.Fail', 'Connect.Failure', 'Subscribe.InvalidName']
 const subscriberStopEvents = ['Subscribe.Stop', 'Subscribe.Play.Unpublish']
+
+const reconnectController = new SubscriberReconnectController({
+  reconnect: async (): Promise<boolean> => {
+    setSubscriberStatus('Reconnecting...', 'connecting')
+    await stopSubscribe()
+    const ok = await startSubscribe()
+    if (ok) {
+      setSubscriberStatus('Subscribed', 'connected')
+      subscribeBtn.disabled = true
+      unsubscribeBtn.disabled = false
+    }
+    return ok
+  },
+  onScheduled: (reason, delayMs) => {
+    setSubscriberStatus(`Reconnect scheduled (${delayMs / 1000}s)`, 'connecting')
+    log(`[WHIP] Reconnect scheduled in ${delayMs / 1000}s (${reason})`)
+  },
+  onAttempt: (attempt, reason) => {
+    log(`[WHIP] Reconnect attempt ${attempt} (${reason})`)
+  },
+  onSuccess: (attempt) => {
+    log(`[WHIP] Reconnect succeeded after ${attempt} attempt(s)`, 'success')
+  },
+  onFailure: (attempt, error) => {
+    log(`[WHIP] Reconnect attempt ${attempt} failed: ${String(error)}`, 'error')
+  },
+})
+
 function onSubscriberEvent(event: Red5ProEvent): void {
   const { type, data } = event
   if (type === 'Subscribe.Metadata') {
     subscriberStatsEl.applySubscribeMetadata(data)
     return
   }
+
+  if (isSubscriberReconnectEvent(type, sdk.SubscriberEventTypes)) {
+    if (!reconnectController.isActive) return
+    setSubscriberStatus('Connection lost', 'error')
+    reconnectController.scheduleReconnect(type)
+    return
+  }
+
+  if (
+    type === sdk.SubscriberEventTypes.SUBSCRIBE_FAIL ||
+    type === sdk.SubscriberEventTypes.SUBSCRIBE_INVALID_NAME
+  ) {
+    if (!reconnectController.isActive) return
+    setSubscriberStatus('Subscribe Error', 'error')
+    reconnectController.scheduleReconnect(type)
+    return
+  }
+
   if (type === 'Subscribe.Start') {
     subscriberStatsEl.startSubscriptionLength()
     setSubscriberStatus('Subscribed', 'connected')
@@ -154,8 +257,7 @@ function onSubscriberEvent(event: Red5ProEvent): void {
 async function startPublish(): Promise<void> {
   if (!ensureCoreSettings(settings)) return
   publishBtn.disabled = true
-  publishSettingsEl.enabled = false
-  publishModeEl.enabled = false
+  setPublishConfigEnabled(false)
   setPublisherStatus('Connecting...', 'connecting')
 
   try {
@@ -167,6 +269,7 @@ async function startPublish(): Promise<void> {
     const streamMode = publishModeEl.streamMode as StreamMode
     const mediaStream = await publishSettingsEl.refreshStream(requestAutostart)
     const { videoEnabled, audioEnabled } = publishSettingsEl.getMediaConfig()
+    const reconnect = readReconnectConfig(resiliencyForm)
     if (!mediaStream) {
       throw new Error('Unable to acquire media stream. Check Publish Settings.')
     }
@@ -176,9 +279,12 @@ async function startPublish(): Promise<void> {
     const { bandwidth, keyFramerate } = publishSettingsEl.getPublisherOptions()
     publisher = new sdk.WHIPClient()
     publisher.on('*', (event) => {
-      log(`[WHIP] ${event.type}`)
+      if (!reconnectEvents.includes(event.type)) {
+        log(`[WHIP] ${event.type}`)
+      }
       onPublisherEvent(event)
     })
+    log(`Publish resiliency: ${formatReconnectConfig(reconnect)}`)
     await publisher.initWithStream(
       {
         endpoint,
@@ -191,6 +297,7 @@ async function startPublish(): Promise<void> {
         bandwidth,
         keyFramerate,
         streamMode,
+        reconnect,
       },
       mediaStream
     )
@@ -209,8 +316,7 @@ async function startPublish(): Promise<void> {
     setPublisherStatus('Publish Error', 'error')
     setLivePillVisible(false)
     publishBtn.disabled = false
-    publishSettingsEl.enabled = true
-    publishModeEl.enabled = true
+    setPublishConfigEnabled(true)
     publisher = null
     log(`Publish failed: ${String(error)}`, 'error')
   }
@@ -229,8 +335,7 @@ async function stopPublish(): Promise<void> {
     publisherStatsEl.setPeerConnection(null)
     publisher = null
     publishBtn.disabled = false
-    publishSettingsEl.enabled = true
-    publishModeEl.enabled = true
+    setPublishConfigEnabled(true)
     setPublisherStatus('Publisher Idle', 'idle')
     setLivePillVisible(false)
     // @ts-expect-error - global variable for debugging
@@ -238,14 +343,25 @@ async function stopPublish(): Promise<void> {
   }
 }
 
-async function startSubscribe(): Promise<void> {
-  if (!ensureCoreSettings(settings)) return
+async function startSubscribe(): Promise<boolean> {
+  if (!settings.host) {
+    log('Missing host. Open Settings and configure host first.', 'error')
+    return false
+  }
+  const streamName = getSubscribeStreamName()
+  if (!streamName) {
+    log('Missing subscriber stream name. Enter a stream name to subscribe to.', 'error')
+    return false
+  }
+  if (reconnectController.isActive && subscriber) return true
+  reconnectController.markActive()
+
   subscribeBtn.disabled = true
+  subscribeStreamNameInput.disabled = true
   setSubscriberStatus('Connecting...', 'connecting')
 
   try {
-    const { streamName } = settings
-    const endpoint = resolveEndpointFromSettings(settings, 'whep')
+    const endpoint = resolveEndpointFromSettings({ ...settings, streamName }, 'whep')
     const connectionParams = resolveConnectionParamsFromSettings(settings)
     const stats = resolveStatisticsConfigurationFromSettings(settings)
     const rtcConfiguration = resolveRtcConfigurationFromSettings(settings)
@@ -274,14 +390,19 @@ async function startSubscribe(): Promise<void> {
     }
     setSubscriberStatus('Subscribed', 'connected')
     unsubscribeBtn.disabled = false
-    log(`Subscribed to ${settings.streamName} from ${settings.host}`, 'success')
+    reconnectController.notifyConnected()
+    log(`Subscribed to ${streamName} from ${settings.host}`, 'success')
     // @ts-expect-error - global variable for debugging
     window.r5subscriber = subscriber
+    return true
   } catch (error) {
     setSubscriberStatus('Subscribe Error', 'error')
     subscribeBtn.disabled = false
+    subscribeStreamNameInput.disabled = false
     subscriber = null
+    reconnectController.scheduleReconnect('init/subscribe failure')
     log(`Subscribe failed: ${String(error)}`, 'error')
+    return false
   }
 }
 
@@ -298,6 +419,7 @@ async function stopSubscribe(): Promise<void> {
     subscriberStatsEl.setPeerConnection(null)
     subscriber = null
     subscribeBtn.disabled = false
+    subscribeStreamNameInput.disabled = false
     setSubscriberStatus('Subscriber Idle', 'idle')
     // @ts-expect-error - global variable for debugging
     delete window.r5subscriber
@@ -324,9 +446,12 @@ unsubscribeBtn.addEventListener('click', () => {
 
 document.addEventListener('webrtc-settings-applied', (e) => {
   settings = (e as CustomEvent).detail as Settings
+  syncSubscribeStreamField()
   const endpoint = resolveEndpointFromSettings(settings, 'whip')
   log(`Settings updated: ${endpoint} (${settings.streamName})`)
 })
+
+syncSubscribeStreamField()
 
 window.addEventListener('pagehide', () => {
   void shutdown()
