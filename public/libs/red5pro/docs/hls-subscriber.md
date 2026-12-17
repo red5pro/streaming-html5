@@ -118,7 +118,7 @@ The following are the available properties that can be defined in the init confi
 | endpoint | [-] | `undefined` | The full URL of the `m3u8` file to load, if known. |
 | mediaElementId | [-] | `red5pro-subscriber` | The target `video` or `audio` element `id` attribute which will display the stream. |
 | muteOnAutoplayRestriction | [-] | `true` | Flag to attempt to mute the `video` element when `autoplay` is restricted in the browser. [See documentation on Autoplay Restrictions](../articles/autoplay/autoplay_policy.md) |
-| connectionParams | [-] |  `undefined` | An object of connection parameters to send to the server upon connection request. |
+| connectionParams | [-] |  `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 
 ## Events
 

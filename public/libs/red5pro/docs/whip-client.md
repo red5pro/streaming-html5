@@ -117,7 +117,7 @@ When using the `init()` call of a `WHIPClient` - or, alternatively, when using a
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
 | `iceTransport` | [-] | `UDP` | The transport type to use in ICE negotiation. Either `UDP` or `TCP` |
 | `bandwidth` | [-] |`{audio: 56, video: 750}` | A configuration object to setup bandwidth setting in publisher. |
-| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 | `mediaConstraints` | [x] | [see below](#using-mediaconstraints-and-ongetusermedia) | A object representative of the [Media Constraints](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamConstraints) to use while setting up the Media (via `getUserMedia` internally to the SDK). |
 | `onGetUserMedia` | [-] | [see below](#using-mediaconstraints-and-ongetusermedia) | An override method for performing your own `getUserMedia` request. Expected return is a `Promise` |
 | `videoEncoding` | [-] | `undefined` | `PublishVideoEncoder` enum: `VP8` | `H264` | `H265` | `AV1` . |
@@ -362,9 +362,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 

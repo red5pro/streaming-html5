@@ -1,8 +1,8 @@
 # Red5 Web SDK - LLM Reference
 
 - project: red5-web-sdk
-- version: 17.0.0-beta.4
-- generated_at: 2026-12-09T13:47:07.587Z
+- version: 17.0.0-beta.5
+- generated_at: 2026-12-17T13:33:49.374Z
 
 ## Included Files
 
@@ -120,6 +120,11 @@
 - feat: Bundle files `red5-web-sdk.min.js` / `red5-web-sdk.esm.min.js` (replacing `red5pro-sdk*.js`).
 - feat: Focused CDN/npm builds `red5-web-sdk-webrtc` and `red5-web-sdk-moq` (same `red5websdk` global). Import `red5-web-sdk/webrtc` or `red5-web-sdk/moq`. Load one script per page.
 - Default `mediaElementId` values, `red5pro-media.css`, and event strings are unchanged.
+- fix: Stats reports no longer store an identifier on the device. `fingerprint` is kept in memory for the page load only, and the `red5_fingerprint` entry left in `localStorage` by earlier versions is removed. Sessions can no longer be linked across page loads by `fingerprint`.
+- fix: Stats reports leave out `additionalHeaders`, credential-like `connectionParams` entries (`password`, `token`, `secret` and similar) and TURN credentials.
+- fix: A statistics endpoint signaled by the server only replaces the default `data-channel` endpoint. An endpoint set by the developer (a URL, `dev/null`, `event-transport` or `null`) is kept.
+- fix: WHIP/WHEP signaling and HLS URLs encode `connectionParams` keys and values, the server-signaled `host` and the WHEP `requestId`, so a value containing `&`, `=`, `#` or `+` can no longer add or change other query parameters. Values already percent-encoded are sent unchanged. A raw `+` is now sent as `%2B`, so the server receives `+`, not a space.
+- fix: WHIP/WHEP clients ignore a `Location` header that uses `http` when the endpoint uses `https`, and use the resource URL derived from the endpoint instead, so trickle, answer and teardown requests are not sent unencrypted.
 - playa: 0.7.0
 - fix: MOQ publisher rejects every incoming FETCH with that draft's `NOT_SUPPORTED` and `FETCH is not supported`, and leaves subscriptions running (Todd Anderson).
 - fix: MOQ publisher sets `firstObject` on video and audio subgroups for request-stream drafts 18 and 22 (Todd Anderson).
@@ -615,7 +620,7 @@ The following are the available properties that can be defined in the init confi
 | endpoint | [-] | `undefined` | The full URL of the `m3u8` file to load, if known. |
 | mediaElementId | [-] | `red5pro-subscriber` | The target `video` or `audio` element `id` attribute which will display the stream. |
 | muteOnAutoplayRestriction | [-] | `true` | Flag to attempt to mute the `video` element when `autoplay` is restricted in the browser. [See documentation on Autoplay Restrictions](../articles/autoplay/autoplay_policy.md) |
-| connectionParams | [-] |  `undefined` | An object of connection parameters to send to the server upon connection request. |
+| connectionParams | [-] |  `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 
 ## Events
 
@@ -766,7 +771,7 @@ The following properties are respected by the `MessageChannel` client:
 | `endpoint` | [-] | `undefined` | The full URL of the endpoint to stream to. **This is primarily used in Stream Manager 2.0 integration for clients.**
 | `rtcConfiguration` | [-] | _Basic_ | The `RTCConfiguration` to use in setting up `RTCPeerConnection`. [RTCConfiguration](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/RTCPeerConnection#RTCConfiguration_dictionary)|
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
-| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 
 ## Init Example
 
@@ -855,9 +860,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 
@@ -2858,6 +2876,8 @@ If `DATA_CHANNEL` is requested but `messageChannel.enabled` is not set, the SDK 
 
 You can also provide `stats` directly in `init()` options to start monitoring automatically once publishing starts.
 
+Each report includes a `fingerprint` that is kept in memory only and changes on every page load (nothing is stored on the device), browser details, and the client's `connectionParams` with credential-like entries removed (names containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`). `additionalHeaders` are not included in the report.
+
 ### Source: `docs/api/_media/moq-subscriber.md`
 
 <h3 align="center">
@@ -3258,6 +3278,8 @@ If `DATA_CHANNEL` is requested but `messageChannel.enabled` is not set, the SDK 
 
 You can also provide `stats` in `init()` options to start monitoring automatically after subscription starts.
 
+Each report includes a `fingerprint` that is kept in memory only and changes on every page load (nothing is stored on the device), browser details, and the client's `connectionParams` with credential-like entries removed (names containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`). `additionalHeaders` are not included in the report.
+
 ### Source: `docs/api/_media/pubnub-client.md`
 
 # PubNub Integration
@@ -3505,7 +3527,7 @@ When using the `init()` call of a `WHEPClient` - or, alternatively, when using a
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
 | `iceTransport` | [-] | `UDP` | The transport type to use in ICE negotiation. Either `UDP` or `TCP` |
 | `subscriptionId` | [x] | auto-generated | A unique string representing the requesting client. |
-| `connectionParams` | [-] | `undefined` | An object of additional connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of additional connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 | `videoEncoding` | [-] | *None* | Specifies target video encoder. |
 | `audioEncoding` | [-] | *None* | Specifies target audio encoder. |
 | `muteOnAutoplayRestriction` | [-] | `true` | Flag to attempt to mute the `video` element when `autoplay` is restricted in the browser. [See section on Autoplay Restrictions](../articles/autoplay/autoplay_policy.md) |
@@ -3632,9 +3654,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 
@@ -4083,7 +4118,7 @@ When using the `init()` call of a `WHIPClient` - or, alternatively, when using a
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
 | `iceTransport` | [-] | `UDP` | The transport type to use in ICE negotiation. Either `UDP` or `TCP` |
 | `bandwidth` | [-] |`{audio: 56, video: 750}` | A configuration object to setup bandwidth setting in publisher. |
-| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 | `mediaConstraints` | [x] | [see below](#using-mediaconstraints-and-ongetusermedia) | A object representative of the [Media Constraints](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamConstraints) to use while setting up the Media (via `getUserMedia` internally to the SDK). |
 | `onGetUserMedia` | [-] | [see below](#using-mediaconstraints-and-ongetusermedia) | An override method for performing your own `getUserMedia` request. Expected return is a `Promise` |
 | `videoEncoding` | [-] | `undefined` | `PublishVideoEncoder` enum: `VP8` | `H264` | `H265` | `AV1` . |
@@ -4328,9 +4363,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 
@@ -4546,7 +4594,7 @@ The following events are dispatched by the underlying pubnub integration and bub
 
 ### Source: `docs/api/classes/Event.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -4614,7 +4662,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/EventEmitter.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -4725,7 +4773,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/HLSSubscriber.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -5129,7 +5177,7 @@ Unsubscribe from the HLS stream.
 
 ### Source: `docs/api/classes/LiveSeekClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -5997,7 +6045,7 @@ The channel to unsubscribe from.
 
 ### Source: `docs/api/classes/MessageChannel.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -6750,7 +6798,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/classes/MessageChannelEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -6852,7 +6900,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/MessageTransportStateEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -6954,7 +7002,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/MOQCatalog.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -7180,7 +7228,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/MOQMessageChannel.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -7435,7 +7483,7 @@ Call before `open()`.
 
 ### Source: `docs/api/classes/MOQPublisher.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -7737,7 +7785,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/MOQSubscriber.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -8259,7 +8307,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/PlaybackController.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -8588,7 +8636,7 @@ Unmute the media element.
 
 ### Source: `docs/api/classes/PlaybackControls.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -8925,7 +8973,7 @@ The event to trigger.
 
 ### Source: `docs/api/classes/PublisherEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -9027,7 +9075,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/PubNubClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -9247,7 +9295,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/classes/PubNubEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -9349,7 +9397,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/SourceHandler.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -9784,7 +9832,7 @@ Unpublish the media element.
 
 ### Source: `docs/api/classes/SourceHandlerImpl.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -10198,7 +10246,7 @@ Unpublish the media element.
 
 ### Source: `docs/api/classes/SubscriberEvent.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -10300,7 +10348,7 @@ Get the type of event.
 
 ### Source: `docs/api/classes/WHEPClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -11067,7 +11115,7 @@ The channel to unsubscribe from.
 
 ### Source: `docs/api/classes/WHIPClient.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -11673,7 +11721,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/enumerations/MessageChannelEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -11719,7 +11767,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/enumerations/MessageTransportStateEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -11753,7 +11801,7 @@ The optimization parameters to update.
 
 ### Source: `docs/api/enumerations/MOQSubscriberEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12049,7 +12097,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PlaybackAudioEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12071,7 +12119,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PlaybackState.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12111,7 +12159,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PlaybackVideoEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12157,7 +12205,7 @@ Fired when this handler's first PlayerConfig factory runs (path selected).
 
 ### Source: `docs/api/enumerations/PublishAudioEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12175,7 +12223,7 @@ Enumeration of Audio Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/PublisherEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12299,7 +12347,7 @@ Enumeration of Audio Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/PublishVideoEncoder.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12353,7 +12401,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/PubNubEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12441,7 +12489,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/RTCPublisherEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12577,7 +12625,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/RTCSubscriberEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12713,7 +12761,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/StatsEndpointType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12741,7 +12789,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/SubscriberEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12913,7 +12961,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/enumerations/WebRTCConnectionEventTypes.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12947,7 +12995,7 @@ Enumeration of Video Encoder types to request for Broadcast.
 
 ### Source: `docs/api/functions/getRecordedLogs.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12967,7 +13015,7 @@ Array of recorded log messages.
 
 ### Source: `docs/api/functions/getVersion.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -12985,7 +13033,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/functions/setLogLevel.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13011,11 +13059,11 @@ Get the version of the SDK.
 
 ### Source: `docs/api/globals.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](README.md)
 
 ***
 
-# Red5 Web SDK v17.0.0-beta.4
+# Red5 Web SDK v17.0.0-beta.5
 
 Red5 Web SDK
 
@@ -13113,7 +13161,7 @@ Red5 Web SDK
 
 ### Source: `docs/api/interfaces/EventEmitterInterface.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13187,7 +13235,7 @@ Dispatch an event to be handled by any assigned callbacks.
 
 ### Source: `docs/api/interfaces/MOQPresentation.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13245,7 +13293,7 @@ Grouping stays in the player; this only names what that model already offers.
 
 ### Source: `docs/api/interfaces/MOQPresentationChoice.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13288,7 +13336,7 @@ One program, view, or audio language the catalog model offers.
 
 ### Source: `docs/api/interfaces/MOQPresentationVideo.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13318,7 +13366,7 @@ A rendition inside the adopted view. `reference` is the in-session video identit
 
 ### Source: `docs/api/README.md`
 
-**Red5 Web SDK v17.0.0-beta.4**
+**Red5 Web SDK v17.0.0-beta.5**
 
 ***
 
@@ -13598,7 +13646,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/BandwidthConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13622,7 +13670,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/HLSSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13692,7 +13740,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/LiveSeekConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13710,7 +13758,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/LiveSeekOptions.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13758,7 +13806,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MediaConstraintRange.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13794,7 +13842,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MediaConstraints.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13818,7 +13866,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MOQCatalogConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13896,7 +13944,7 @@ The initialization configurations and relevant APIs available for each client ca
 
 ### Source: `docs/api/type-aliases/MOQDataChannelConfiguration.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13940,7 +13988,7 @@ Prefer datagram send path for outbound messages.
 
 ### Source: `docs/api/type-aliases/MOQMessageChannelConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -13952,7 +14000,7 @@ Prefer datagram send path for outbound messages.
 
 ### Source: `docs/api/type-aliases/MOQPublisherConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14141,7 +14189,7 @@ Optional timeline track publishing controls.
 
 ### Source: `docs/api/type-aliases/MOQSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14390,7 +14438,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCPublisherConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14580,7 +14628,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14754,7 +14802,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCWhepSubscriberConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14776,7 +14824,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/RTCWhipPublisherConfigType.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14798,7 +14846,7 @@ Tune-in presentation. Omitted fields use the player default.
 
 ### Source: `docs/api/type-aliases/StatsConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14836,7 +14884,7 @@ Configuration for RTC Stats Monitoring.
 
 ### Source: `docs/api/type-aliases/VideoConstraints.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14872,7 +14920,7 @@ Configuration for RTC Stats Monitoring.
 
 ### Source: `docs/api/variables/Capability.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -14894,7 +14942,7 @@ Configuration for RTC Stats Monitoring.
 
 ### Source: `docs/api/variables/default.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15168,7 +15216,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultHLSSubscriberConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15180,7 +15228,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultLiveSeekConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15192,7 +15240,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQCatalogConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15204,7 +15252,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQDataChannelConfiguration.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15216,7 +15264,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQMessageChannelConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15228,7 +15276,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQPublisherConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15240,7 +15288,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultMOQSubscriberConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15252,7 +15300,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultStatsConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15264,7 +15312,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultWhepSubscriberConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15276,7 +15324,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/defaultWhipPublisherConfig.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15288,7 +15336,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/LOG_LEVELS.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15326,7 +15374,7 @@ Get the version of the SDK.
 
 ### Source: `docs/api/variables/PlaybackStateReadableMap.md`
 
-[**Red5 Web SDK v17.0.0-beta.4**](../README.md)
+[**Red5 Web SDK v17.0.0-beta.5**](../README.md)
 
 ***
 
@@ -15480,7 +15528,7 @@ The following are the available properties that can be defined in the init confi
 | endpoint | [-] | `undefined` | The full URL of the `m3u8` file to load, if known. |
 | mediaElementId | [-] | `red5pro-subscriber` | The target `video` or `audio` element `id` attribute which will display the stream. |
 | muteOnAutoplayRestriction | [-] | `true` | Flag to attempt to mute the `video` element when `autoplay` is restricted in the browser. [See documentation on Autoplay Restrictions](../articles/autoplay/autoplay_policy.md) |
-| connectionParams | [-] |  `undefined` | An object of connection parameters to send to the server upon connection request. |
+| connectionParams | [-] |  `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 
 ## Events
 
@@ -15631,7 +15679,7 @@ The following properties are respected by the `MessageChannel` client:
 | `endpoint` | [-] | `undefined` | The full URL of the endpoint to stream to. **This is primarily used in Stream Manager 2.0 integration for clients.**
 | `rtcConfiguration` | [-] | _Basic_ | The `RTCConfiguration` to use in setting up `RTCPeerConnection`. [RTCConfiguration](https://developer.mozilla.org/en-US/docs/Web/API/RTCPeerConnection/RTCPeerConnection#RTCConfiguration_dictionary)|
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
-| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 
 ## Init Example
 
@@ -15720,9 +15768,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 
@@ -16680,6 +16741,8 @@ If `DATA_CHANNEL` is requested but `messageChannel.enabled` is not set, the SDK 
 
 You can also provide `stats` directly in `init()` options to start monitoring automatically once publishing starts.
 
+Each report includes a `fingerprint` that is kept in memory only and changes on every page load (nothing is stored on the device), browser details, and the client's `connectionParams` with credential-like entries removed (names containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`). `additionalHeaders` are not included in the report.
+
 ### Source: `docs/moq-subscriber.md`
 
 <h3 align="center">
@@ -17080,6 +17143,8 @@ If `DATA_CHANNEL` is requested but `messageChannel.enabled` is not set, the SDK 
 
 You can also provide `stats` in `init()` options to start monitoring automatically after subscription starts.
 
+Each report includes a `fingerprint` that is kept in memory only and changes on every page load (nothing is stored on the device), browser details, and the client's `connectionParams` with credential-like entries removed (names containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`). `additionalHeaders` are not included in the report.
+
 ### Source: `docs/pubnub-client.md`
 
 # PubNub Integration
@@ -17327,7 +17392,7 @@ When using the `init()` call of a `WHEPClient` - or, alternatively, when using a
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
 | `iceTransport` | [-] | `UDP` | The transport type to use in ICE negotiation. Either `UDP` or `TCP` |
 | `subscriptionId` | [x] | auto-generated | A unique string representing the requesting client. |
-| `connectionParams` | [-] | `undefined` | An object of additional connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of additional connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 | `videoEncoding` | [-] | *None* | Specifies target video encoder. |
 | `audioEncoding` | [-] | *None* | Specifies target audio encoder. |
 | `muteOnAutoplayRestriction` | [-] | `true` | Flag to attempt to mute the `video` element when `autoplay` is restricted in the browser. [See section on Autoplay Restrictions](../articles/autoplay/autoplay_policy.md) |
@@ -17454,9 +17519,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 
@@ -17905,7 +17983,7 @@ When using the `init()` call of a `WHIPClient` - or, alternatively, when using a
 | `dataChannelConfiguration` | [-] | `{name: "red5pro"}` | An object used in configuring a n `RTCDataChannel`. _Only used when `includeDataChannel` is defined as `true`_ |
 | `iceTransport` | [-] | `UDP` | The transport type to use in ICE negotiation. Either `UDP` or `TCP` |
 | `bandwidth` | [-] |`{audio: 56, video: 750}` | A configuration object to setup bandwidth setting in publisher. |
-| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. |
+| `connectionParams` | [-] | `undefined` | An object of connection parameters to send to the server upon connection request. Keys and values are URL-encoded in the query string; values you have already percent-encoded are sent as they are. |
 | `mediaConstraints` | [x] | [see below](#using-mediaconstraints-and-ongetusermedia) | A object representative of the [Media Constraints](https://developer.mozilla.org/en-US/docs/Web/API/MediaStreamConstraints) to use while setting up the Media (via `getUserMedia` internally to the SDK). |
 | `onGetUserMedia` | [-] | [see below](#using-mediaconstraints-and-ongetusermedia) | An override method for performing your own `getUserMedia` request. Expected return is a `Promise` |
 | `videoEncoding` | [-] | `undefined` | `PublishVideoEncoder` enum: `VP8` | `H264` | `H265` | `AV1` . |
@@ -18150,9 +18228,22 @@ The configuration used for statistics monitoring has the following structure:
 * If the `endpoint` is set to `data-channel` or `undefined`, the SDK will post metadata with type `stats-report` on the underlying message transport (DataChannel) if available.
 * If the `endpoint` is set to `event-transport` or `null`, the SDK will only emit events with the metadata on the `WebRTC.StatsReport` event.
 
+The server can signal its own statistics endpoint (a `Link` header with `rel="statistics"`). The SDK uses it only when `endpoint` is `data-channel` or `undefined`, the cases where reports already go to that server. An endpoint you set to a URL, `dev/null`, `event-transport` or `null` is kept. The `STATISTICS_ENDPOINT_CHANGE` event is still dispatched.
+
 ### additionalHeaders
 
 By default, if an `endpoint` is defined, the `POST` request body will be in JSON and have the `{ 'Content-Type': 'application/json' }` header set. If requirements - such as authentication - are required, a map of additional headers can be provided to be sent along with the request.
+
+The headers are sent with the request only. They are not included in the report body.
+
+### Data in each report
+
+Each report carries these details about the client, along with the statistics:
+
+* `fingerprint`: a random identifier shared by the clients on the page. It is kept in memory only and changes on every page load; the SDK stores nothing on the device. (Versions before 17 stored it in `localStorage` under `red5_fingerprint`; the SDK now removes that entry.)
+* `device`: browser details from `navigator` (`userAgent`, `platform`, `appVersion`, `vendor`).
+* `client`: the stats configuration (without `additionalHeaders`), plus `host`, `app`, `streamName` and `connectionParams`. Entries of `connectionParams` whose names look like credentials (containing `pass`, `secret`, `token`, `credential`, `auth`, `jwt`, `signature`, `private` or `apiKey`) are removed.
+* `publicIP`: the public IP address from ICE candidates, when available.
 
 ### interval
 
