@@ -17,6 +17,8 @@ RED5DEV-
 - [ ] `npm run build`
 - [ ] `npm run lint`
 - [ ] Manually tested against: <!-- standalone / Stream Manager, host, browser -->
+- [ ] CI and SAST checks are green (`ci-*`, `sast-*`)
+- [ ] No secrets, credentials or real hosts added
 
 ## Backport
 
