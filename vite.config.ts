@@ -158,6 +158,8 @@ export default defineConfig(({ command }) => ({
         'proxy-subscriber-all-edge': resolve(__dirname, 'proxy-subscriber-all-edge.html'),
         'proxy-subscriber-amount': resolve(__dirname, 'proxy-subscriber-amount.html'),
         'proxy-publisher': resolve(__dirname, 'proxy-publisher.html'),
+        'proxy-legacy-publisher': resolve(__dirname, 'proxy-legacy-publisher.html'),
+        'proxy-legacy-subscriber': resolve(__dirname, 'proxy-legacy-subscriber.html'),
         'proxy-screenshare': resolve(__dirname, 'proxy-screenshare.html'),
         'data-channel': resolve(__dirname, 'data-channel.html'),
         'whip-whep-basic': resolve(__dirname, 'src/examples/whip-whep/index.html'),
@@ -206,6 +208,7 @@ export default defineConfig(({ command }) => ({
         'whep-reconnect': resolve(__dirname, 'src/examples/whep-reconnect/index.html'),
         'whep-renegotiation': resolve(__dirname, 'src/examples/whep-renegotiation/index.html'),
         'whep-standby': resolve(__dirname, 'src/examples/whep-standby/index.html'),
+        'whep-redundant': resolve(__dirname, 'src/examples/whep-redundant/index.html'),
         'whep-switch-streams': resolve(__dirname, 'src/examples/whep-switch-streams/index.html'),
         'whep-manual-stream': resolve(__dirname, 'src/examples/whep-manual-stream/index.html'),
         'whep-codec-preference': resolve(

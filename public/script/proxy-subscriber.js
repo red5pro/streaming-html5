@@ -26,9 +26,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ;(function () {
   const sdk = window.red5prosdk
+  const useWebSocket = document.currentScript?.dataset.transport === 'websocket'
+  const transport = useWebSocket ? 'WebSocket' : 'WHEP'
   sdk.setLogLevel('debug')
 
-  /** @type {WHEPClient | null} */
+  /** @type {WHEPClient | RTCSubscriber | null} */
   let subscriber = null
   /** @type {import('@/settings').Settings | null} */
   let settings = null
@@ -85,10 +87,25 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       connectionInfoEl.textContent = 'Enable Stream Manager in Settings for this example'
       return
     }
-    connectionInfoEl.textContent = window.webrtcTestbed.resolveEndpointFromSettings(
+    connectionInfoEl.textContent = resolveProxyEndpoint(settings)
+  }
+
+  function resolveProxyEndpoint(settings) {
+    const endpoint = window.webrtcTestbed.resolveEndpointFromSettings(
       settings,
-      'whep'
+      useWebSocket ? 'ws/subscribe' : 'whep'
     )
+    if (!useWebSocket) return endpoint
+
+    const url = new URL(endpoint)
+    const protocol = getQueryParam('protocol')
+    const port = getQueryParam('port')
+    const secure = protocol
+      ? protocol === 'wss' || protocol === 'https'
+      : url.protocol === 'https:'
+    url.protocol = secure ? 'wss:' : 'ws:'
+    if (port) url.port = port
+    return url.toString()
   }
 
   function ensureCoreSettings(current) {
@@ -111,7 +128,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     const { type } = event
     if (type === 'Subscribe.Time.Update') return
 
-    log(`[WHEP] ${type}`)
+    log(`[${transport}] ${type}`)
+    if (useWebSocket && (type === 'Subscribe.Start' || subscriberFailureEvents.includes(type))) {
+      console.info(`[WebSocket] ${type}`)
+    }
 
     if (type === 'Subscribe.Start') {
       setSubscriberStatus('Subscribed', 'connected')
@@ -249,12 +269,12 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     try {
       const { streamName } = settings
       const tb = window.webrtcTestbed
-      const endpoint = tb.resolveEndpointFromSettings(settings, 'whep')
+      const endpoint = resolveProxyEndpoint(settings)
       const connectionParams = tb.resolveConnectionParamsFromSettings(settings)
       const statsConfig = tb.resolveStatisticsConfigurationFromSettings(settings)
       const rtcConfiguration = tb.resolveRtcConfigurationFromSettings(settings)
 
-      subscriber = new sdk.WHEPClient()
+      subscriber = new (useWebSocket ? sdk.RTCSubscriber : sdk.WHEPClient)()
       subscriber.on('*', onSubscriberEvent)
 
       // legacy support for nodeGroup query param
@@ -264,6 +284,9 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
       await subscriber.init({
         endpoint,
+        ...(useWebSocket
+          ? { host: settings.host, app: settings.app, protocol: new URL(endpoint).protocol.slice(0, -1) }
+          : {}),
         streamName,
         mediaElementId: 'subscriber-video',
         connectionParams,
@@ -321,7 +344,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       settings = e.detail
       updateConnectionInfo()
       log(
-        `Settings updated: ${window.webrtcTestbed.resolveEndpointFromSettings(settings, 'whep')} (${settings.streamName})`
+        `Settings updated: ${resolveProxyEndpoint(settings)} (${settings.streamName})`
       )
     })
 
