@@ -26,9 +26,11 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ;(function () {
   const sdk = window.red5prosdk
+  const useWebSocket = document.currentScript?.dataset.transport === 'websocket'
+  const transport = useWebSocket ? 'WebSocket' : 'WHIP'
   sdk.setLogLevel('debug')
 
-  /** @type {WHIPClient | null} */
+  /** @type {WHIPClient | RTCPublisher | null} */
   let publisher = null
   /** @type {import('@/settings').Settings | null} */
   let settings = null
@@ -117,7 +119,25 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       connectionInfoEl.textContent = 'Enable Stream Manager in Settings for this example'
       return
     }
-    connectionInfoEl.textContent = window.webrtcTestbed.resolveEndpointFromSettings(settings, 'whip')
+    connectionInfoEl.textContent = resolveProxyEndpoint(settings)
+  }
+
+  function resolveProxyEndpoint(settings) {
+    const endpoint = window.webrtcTestbed.resolveEndpointFromSettings(
+      settings,
+      useWebSocket ? 'ws/publish' : 'whip'
+    )
+    if (!useWebSocket) return endpoint
+
+    const url = new URL(endpoint)
+    const protocol = getQueryParam('protocol')
+    const port = getQueryParam('port')
+    const secure = protocol
+      ? protocol === 'wss' || protocol === 'https'
+      : url.protocol === 'https:'
+    url.protocol = secure ? 'wss:' : 'ws:'
+    if (port) url.port = port
+    return url.toString()
   }
 
   function ensureCoreSettings(current) {
@@ -138,7 +158,10 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
   function onPublisherEvent(event) {
     const { type } = event
-    log(`[WHIP] ${type}`)
+    log(`[${transport}] ${type}`)
+    if (useWebSocket && (type === 'Publish.Start' || publisherFailureEvents.includes(type))) {
+      console.info(`[WebSocket] ${type}`)
+    }
 
     if (type === 'Publish.Start') {
       setPublisherStatus('Publishing', 'connected')
@@ -262,7 +285,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     try {
       const { streamName } = settings
       const tb = window.webrtcTestbed
-      const endpoint = tb.resolveEndpointFromSettings(settings, 'whip')
+      const endpoint = resolveProxyEndpoint(settings)
       const connectionParams = tb.resolveConnectionParamsFromSettings(settings)
       const statsConfig = tb.resolveStatisticsConfigurationFromSettings(settings)
       const rtcConfiguration = tb.resolveRtcConfigurationFromSettings(settings)
@@ -271,11 +294,14 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         connectionParams.nodeGroup = getQueryParam('nodeGroup')
       }
 
-      publisher = new sdk.WHIPClient()
+      publisher = new (useWebSocket ? sdk.RTCPublisher : sdk.WHIPClient)()
       publisher.on('*', onPublisherEvent)
 
       await publisher.init({
         endpoint,
+        ...(useWebSocket
+          ? { host: settings.host, app: settings.app, protocol: new URL(endpoint).protocol.slice(0, -1) }
+          : {}),
         streamName,
         mediaElementId: 'publisher-video',
         mediaConstraints: buildMediaConstraints(),
@@ -335,7 +361,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       settings = e.detail
       updateConnectionInfo()
       log(
-        `Settings updated: ${window.webrtcTestbed.resolveEndpointFromSettings(settings, 'whip')} (${settings.streamName})`
+        `Settings updated: ${resolveProxyEndpoint(settings)} (${settings.streamName})`
       )
     })
 
