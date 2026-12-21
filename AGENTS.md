@@ -50,6 +50,23 @@ Enable the pre-commit hook (license headers + build): `git config core.hooksPath
   (older history uses `fix:` / `feat:` prefixes).
 - Keep license headers on new source files (`scripts/check-license-headers.mjs`).
 - Do not commit credentials or real Stream Manager hosts in examples or settings defaults.
+- One focused change per commit; never stage `dist/` or `node_modules/`.
+- Fill in the sections of `.github/pull_request_template.md`. One approval and green checks are
+  required; merge with a merge commit. Label emergency fixes `hotfix` (they still need a review).
+  See [CONTRIBUTING.md](CONTRIBUTING.md) for the CI jobs and how to run them locally.
+
+## Security
+
+- Never commit secrets: SDK or DRM keys (castLabs secret access keys, PubNub keys, auth tokens),
+  Stream Manager admin credentials, JWTs, `.env` / `.env.local` files, or real Stream Manager
+  hosts in examples, READMEs or settings defaults. This is a public repository; use empty
+  fields or obvious placeholders.
+- `sast-gitleaks` scans the commits of every PR; a finding blocks the merge. If a secret was
+  committed, tell the team so it is rotated: removing it in a later commit does not remove it
+  from history.
+- `sast-trivy` scans `package-lock.json` (dev dependencies included), misconfigurations and
+  secrets. Fix findings with `npm audit fix` where possible; a baseline entry in
+  `.trivyignore.yaml` needs a `statement` explaining why it is accepted.
 
 ## UI and design standards
 

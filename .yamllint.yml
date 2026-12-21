@@ -1,0 +1,13 @@
+extends: relaxed
+
+rules:
+  line-length: disable
+  trailing-spaces:
+    level: warning
+  new-line-at-end-of-file:
+    level: warning
+
+ignore: |
+  node_modules/
+  dist/
+  coverage/
