@@ -60,6 +60,7 @@ These links point to each example directory root under `src/examples/`.
 - [whip-live-encoding](src/examples/whip-live-encoding/)
 - [whip-media-source-swap](src/examples/whip-media-source-swap/)
 - [whip-mute-api](src/examples/whip-mute-api/)
+- [whip-optimization](src/examples/whip-optimization/)
 - [whip-remote-call](src/examples/whip-remote-call/)
 - [whip-resiliency](src/examples/whip-resiliency/)
 - [whip-screenshare](src/examples/whip-screenshare/)

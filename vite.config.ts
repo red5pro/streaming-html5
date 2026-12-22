@@ -191,6 +191,7 @@ export default defineConfig(({ command }) => ({
           'src/examples/whip-media-source-swap/index.html'
         ),
         'whip-mute-api': resolve(__dirname, 'src/examples/whip-mute-api/index.html'),
+        'whip-optimization': resolve(__dirname, 'src/examples/whip-optimization/index.html'),
         'whip-live-encoding': resolve(__dirname, 'src/examples/whip-live-encoding/index.html'),
         'whip-resiliency': resolve(__dirname, 'src/examples/whip-resiliency/index.html'),
         'whip-screenshare': resolve(__dirname, 'src/examples/whip-screenshare/index.html'),
