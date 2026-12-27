@@ -76,6 +76,7 @@ These links point to each example directory root under `src/examples/`.
 - [whep-connection-params](src/examples/whep-connection-params/)
 - [whep-data-channel](src/examples/whep-data-channel/)
 - [whep-interstitial](src/examples/whep-interstitial/)
+- [sm-node-forwarding](src/examples/sm-node-forwarding/) reads server information through both Stream Manager v1 forwarding URLs. Use an active NodeGroup and an SM account with admin and proxy roles.
 - [whep-manual-stream](src/examples/whep-manual-stream/)
 - [whep-mute-api](src/examples/whep-mute-api/)
 - [whep-reconnect](src/examples/whep-reconnect/)

@@ -386,6 +386,12 @@ const examples: ExampleSection[] = [
     description: 'Examples that require Stream Manager',
     examples: [
       {
+        title: 'Managed Node Forwarding',
+        description: 'Read node server information through both Stream Manager v1 forwarding URLs.',
+        tag: 'Stream Manager',
+        href: './src/examples/sm-node-forwarding/index.html',
+      },
+      {
         title: 'Brew Mixer',
         description:
           'Stream Manager mixer example with startup session configuration for event, output GUID, and encoder settings.',

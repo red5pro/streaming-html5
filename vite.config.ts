@@ -203,6 +203,7 @@ export default defineConfig(({ command }) => ({
           'src/examples/whep-connection-params/index.html'
         ),
         'whep-interstitial': resolve(__dirname, 'src/examples/whep-interstitial/index.html'),
+        'sm-node-forwarding': resolve(__dirname, 'src/examples/sm-node-forwarding/index.html'),
         'whep-reconnect': resolve(__dirname, 'src/examples/whep-reconnect/index.html'),
         'whep-renegotiation': resolve(__dirname, 'src/examples/whep-renegotiation/index.html'),
         'whep-standby': resolve(__dirname, 'src/examples/whep-standby/index.html'),
